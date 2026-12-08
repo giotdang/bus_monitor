@@ -1,5 +1,8 @@
 """SlaveResponder: the responses this application gives on the bus.
 
+The table can be edited before the bus is opened; it is sent to the bus by
+:meth:`apply_all` (``Session.start`` does this) and kept in sync afterwards.
+
 It owns the table "frame id -> data / checksum / on-off / fault" and pushes it
 to the bus with ``set_response`` and ``enable_response``. Both roles use it:
 
@@ -18,11 +21,18 @@ import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
-from lin_core.bus import LinBus
+from lin_core.bus import BusError, BusState, LinBus
 from lin_core.codec import DecodedSignal, Value, decode, encode, initial_data
 from lin_core.ldf.model import FrameKind, LdfModel
 from lin_core.protocol import checksum_model_for
-from lin_core.types import MAX_DATA_LENGTH, ChecksumModel, Fault, Role, check_frame_id
+from lin_core.types import (
+    MAX_DATA_LENGTH,
+    BusConfig,
+    ChecksumModel,
+    Fault,
+    Role,
+    check_frame_id,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,9 +57,14 @@ def _other(model: ChecksumModel) -> ChecksumModel:
 
 
 class SlaveResponder:
-    def __init__(self, bus: LinBus, ldf: LdfModel | None = None) -> None:
+    def __init__(
+        self, bus: LinBus, ldf: LdfModel | None = None, config: BusConfig | None = None
+    ) -> None:
+        """``config`` is used for role and LIN version while the bus is still closed,
+        so responses can be prepared before the channel is opened."""
         self._bus = bus
         self._ldf = ldf
+        self._config = config
         self._states: dict[int, ResponseState] = {}
         self._nodes: frozenset[str] = frozenset()
         self._lock = threading.RLock()
@@ -91,7 +106,7 @@ class SlaveResponder:
         unknown = wanted - set(ldf.node_names)
         if unknown:
             raise ValueError(f"not in the LDF: {', '.join(sorted(unknown))}")
-        if self._bus.config.role is Role.SLAVE and ldf.master.name in wanted:
+        if self._current_config().role is Role.SLAVE and ldf.master.name in wanted:
             raise ValueError("a slave cannot simulate the master node")
 
         with self._lock:
@@ -167,7 +182,7 @@ class SlaveResponder:
         """Stop answering ``frame_id`` and forget its response."""
         with self._lock:
             state = self._states.pop(frame_id, None)
-            if state is not None:
+            if state is not None and self._bus.state is not BusState.CLOSED:
                 self._bus.enable_response(frame_id, False)
 
     def apply_all(self) -> None:
@@ -189,16 +204,25 @@ class SlaveResponder:
             raise KeyError(f"no response defined for 0x{frame_id:02X}")
         return state
 
+    def _current_config(self) -> BusConfig:
+        if self._bus.state is not BusState.CLOSED:
+            return self._bus.config
+        if self._config is None:
+            raise BusError("bus is not open")
+        return self._config
+
     def _expected_model(self, frame_id: int) -> ChecksumModel:
         if self._ldf is not None:
             return self._ldf.checksum_model(frame_id)
-        return checksum_model_for(frame_id, self._bus.config.version)
+        return checksum_model_for(frame_id, self._current_config().version)
 
     def _store(self, state: ResponseState) -> None:
         self._push(state)
         self._states[state.frame_id] = state
 
     def _push(self, state: ResponseState) -> None:
+        if self._bus.state is BusState.CLOSED:
+            return  # kept in the table; apply_all() sends it once the bus is open
         model = state.checksum
         if state.fault is Fault.WRONG_CHECKSUM:
             model = _other(model or self._expected_model(state.frame_id))
