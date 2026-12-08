@@ -40,6 +40,18 @@ class BusCapabilities:
     is_live: bool = True  # False when events come from a file
 
 
+@dataclass(frozen=True, slots=True)
+class ChannelInfo:
+    """One LIN channel a backend found (result of a hardware scan)."""
+
+    backend: str  # registry name, e.g. "vector", "simulated"
+    channel_id: str  # backend-specific, stable enough to store in a project file
+    device: str  # human readable, shown in the Connect dialog (English)
+    roles: tuple[Role, ...] = (Role.MASTER, Role.SLAVE)
+    in_use: bool = False  # claimed by another application
+    capabilities: BusCapabilities = BusCapabilities()
+
+
 class LinBus(ABC):
     capabilities: BusCapabilities = BusCapabilities()
 
