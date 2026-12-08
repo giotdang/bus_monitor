@@ -10,6 +10,7 @@ from lin_app.connection import ConnectionSetupError, open_session
 from lin_app.session import Session, SessionState
 from lin_core.types import LinEvent, Role
 from lin_gui.connect_dialog import ConnectDialog
+from lin_gui.scheduler_dock import SchedulerDock
 from lin_gui.trace_dock import TraceDock
 
 DRAIN_INTERVAL_MS = 50
@@ -52,6 +53,9 @@ class MainWindow(QMainWindow):
         self.docks["Trace"].setWidget(self.trace_dock)
         self.events_drained.connect(self.trace_dock.on_events)
         self.session_changed.connect(self.trace_dock.set_session)
+        self.scheduler_dock = SchedulerDock(self)
+        self.docks["Scheduler"].setWidget(self.scheduler_dock)
+        self.session_changed.connect(self.scheduler_dock.set_session)
         self.setCentralWidget(None)  # type: ignore[arg-type]
         self._layout_docks()
 
