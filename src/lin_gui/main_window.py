@@ -1,0 +1,145 @@
+"""Main window: toolbar, status bar and the dock layout (docks are filled in later tasks)."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QDockWidget, QLabel, QMainWindow, QMessageBox, QWidget
+
+from lin_app.connection import ConnectionSetupError, open_session
+from lin_app.session import Session, SessionState
+from lin_core.types import LinEvent, Role
+from lin_gui.connect_dialog import ConnectDialog
+
+DRAIN_INTERVAL_MS = 50
+DOCK_TITLES = ("Trace", "Scheduler", "Responder", "Signals && statistics")
+
+
+class MainWindow(QMainWindow):
+    #: new events were taken from the session (GUI thread); docks connect to this
+    events_drained = Signal(list)
+    session_changed = Signal(object)  # Session | None
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("LIN Monitor")
+        self.resize(1280, 800)
+        self._session: Session | None = None
+
+        self.connect_action = QAction("Connect…", self)
+        self.start_action = QAction("Start", self)
+        self.stop_action = QAction("Stop", self)
+        toolbar = self.addToolBar("Main")
+        toolbar.setMovable(False)
+        for action in (self.connect_action, self.start_action, self.stop_action):
+            toolbar.addAction(action)
+        self.connect_action.triggered.connect(self.show_connect_dialog)
+        self.start_action.triggered.connect(self.start_measurement)
+        self.stop_action.triggered.connect(self.stop_measurement)
+
+        self._status = QLabel("Not connected")
+        self.statusBar().addWidget(self._status, 1)
+
+        self.docks: dict[str, QDockWidget] = {}
+        for title in DOCK_TITLES:
+            clean = title.replace("&&", "&")
+            dock = QDockWidget(clean, self)
+            dock.setObjectName(clean)
+            dock.setWidget(QWidget())
+            self.docks[clean] = dock
+        self.setCentralWidget(None)  # type: ignore[arg-type]
+        self._layout_docks()
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(DRAIN_INTERVAL_MS)
+        self._timer.timeout.connect(self.drain)
+        self._update_state()
+
+    def _layout_docks(self) -> None:
+        trace, sched, resp, stats = (self.docks[t.replace("&&", "&")] for t in DOCK_TITLES)
+        self.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea, trace)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, sched)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, resp)
+        self.splitDockWidget(resp, stats, Qt.Orientation.Horizontal)
+
+    # ------------------------------------------------------------ session
+
+    @property
+    def session(self) -> Session | None:
+        return self._session
+
+    def set_session(self, session: Session | None) -> None:
+        if self._session is not None:
+            self._timer.stop()
+            self._session.close()
+        self._session = session
+        self.session_changed.emit(session)
+        self._update_state()
+
+    def show_connect_dialog(self) -> None:
+        dialog = ConnectDialog(self)
+        if dialog.exec() != ConnectDialog.DialogCode.Accepted:
+            return
+        request = dialog.request()
+        if request is None:
+            return
+        try:
+            self.set_session(open_session(request))
+        except ConnectionSetupError as exc:
+            QMessageBox.warning(self, "Connect", str(exc))
+
+    def start_measurement(self) -> None:
+        if self._session is None:
+            return
+        try:
+            self._session.start()
+        except Exception as exc:  # backend errors are shown, not raised into the event loop
+            QMessageBox.critical(self, "Start", str(exc))
+        else:
+            self._timer.start()
+        self._update_state()
+
+    def stop_measurement(self) -> None:
+        if self._session is None:
+            return
+        self._timer.stop()
+        self.drain()  # pick up what is left
+        self._session.stop()
+        self.drain()
+        self._update_state()
+
+    def drain(self) -> list[LinEvent]:
+        if self._session is None:
+            return []
+        events = self._session.drain()
+        if events:
+            self.events_drained.emit(events)
+        if self._session.state is SessionState.ERROR:
+            self._timer.stop()
+            self._update_state()
+        return events
+
+    # ------------------------------------------------------------ state
+
+    def _update_state(self) -> None:
+        session = self._session
+        running = session is not None and session.state is SessionState.RUNNING
+        self.start_action.setEnabled(session is not None and not running)
+        self.stop_action.setEnabled(running)
+        self.connect_action.setEnabled(not running)
+        if session is None:
+            self._status.setText("Not connected")
+            return
+        role = "Master" if session.config.role is Role.MASTER else "Slave"
+        state = {
+            SessionState.IDLE: "Stopped",
+            SessionState.RUNNING: "Running",
+            SessionState.ERROR: f"Error: {session.last_error}",
+        }[session.state]
+        self._status.setText(
+            f"{state} · {role} · {session.config.baudrate} bit/s · {session.config.channel}"
+        )
+
+    def closeEvent(self, event: object) -> None:
+        self.set_session(None)
+        super().closeEvent(event)  # type: ignore[arg-type]
