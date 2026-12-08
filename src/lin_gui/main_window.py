@@ -12,6 +12,7 @@ from lin_core.types import LinEvent, Role
 from lin_gui.connect_dialog import ConnectDialog
 from lin_gui.responder_dock import ResponderDock
 from lin_gui.scheduler_dock import SchedulerDock
+from lin_gui.stats_dock import StatsDock
 from lin_gui.trace_dock import TraceDock
 
 DRAIN_INTERVAL_MS = 50
@@ -60,6 +61,11 @@ class MainWindow(QMainWindow):
         self.responder_dock = ResponderDock(self)
         self.docks["Responder"].setWidget(self.responder_dock)
         self.session_changed.connect(self.responder_dock.set_session)
+        self.stats_dock = StatsDock(self)
+        self.docks["Signals & statistics"].setWidget(self.stats_dock)
+        self.events_drained.connect(self.stats_dock.on_events)
+        self.session_changed.connect(self.stats_dock.set_session)
+        self.trace_dock.clear_button.clicked.connect(self.stats_dock.clear)
         self.setCentralWidget(None)  # type: ignore[arg-type]
         self._layout_docks()
 
@@ -69,11 +75,15 @@ class MainWindow(QMainWindow):
         self._update_state()
 
     def _layout_docks(self) -> None:
+        """Trace and Scheduler on top, Responder and Signals & statistics below."""
         trace, sched, resp, stats = (self.docks[t.replace("&&", "&")] for t in DOCK_TITLES)
-        self.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea, trace)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, sched)
-        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, resp)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, trace)
+        self.splitDockWidget(trace, resp, Qt.Orientation.Vertical)
+        self.splitDockWidget(trace, sched, Qt.Orientation.Horizontal)
         self.splitDockWidget(resp, stats, Qt.Orientation.Horizontal)
+        self.resizeDocks([trace, sched], [840, 440], Qt.Orientation.Horizontal)
+        self.resizeDocks([resp, stats], [840, 440], Qt.Orientation.Horizontal)
+        self.resizeDocks([trace, resp], [440, 300], Qt.Orientation.Vertical)
 
     # ------------------------------------------------------------ session
 
