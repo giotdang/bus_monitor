@@ -1,0 +1,208 @@
+/*
+ * demo_lin22.ldf - sample LIN 2.2A description used for development and tests.
+ *
+ * ASSUMPTION: this file is hand-written and does not describe a real vehicle
+ * network. It replaces a real LDF until one is available. Contents:
+ *   1 master (MasterECU), 2 slaves (SeatCtrl, LightSensor)
+ *   6 unconditional frames, 2 diagnostic frames (0x3C / 0x3D)
+ *   3 schedule tables, physical and logical signal encodings
+ */
+
+LIN_description_file;
+LIN_protocol_version = "2.2";
+LIN_language_version = "2.2";
+LIN_speed = 19.2 kbps;
+Channel_name = "DemoLIN";
+
+Nodes {
+  Master: MasterECU, 5 ms, 0.1 ms;
+  Slaves: SeatCtrl, LightSensor;
+}
+
+Signals {
+  Cmd_Mode: 2, 0, MasterECU, SeatCtrl, LightSensor;
+  Cmd_Counter: 4, 0, MasterECU, SeatCtrl, LightSensor;
+  Cmd_Brightness: 8, 0, MasterECU, LightSensor;
+  Seat_TargetPos: 16, 0, MasterECU, SeatCtrl;
+  Light_Threshold: 8, 128, MasterECU, LightSensor;
+  Seat_Position: 16, 65535, SeatCtrl, MasterECU;
+  Seat_Motor: 2, 0, SeatCtrl, MasterECU;
+  Seat_Error: 1, 0, SeatCtrl, MasterECU;
+  Seat_RespErr: 1, 0, SeatCtrl, MasterECU;
+  Seat_Temp: 8, 80, SeatCtrl, MasterECU;
+  Light_Lux: 16, 0, LightSensor, MasterECU;
+  Light_Status: 2, 0, LightSensor, MasterECU;
+  Light_RespErr: 1, 0, LightSensor, MasterECU;
+}
+
+Diagnostic_signals {
+  MasterReqB0: 8, 0;
+  MasterReqB1: 8, 0;
+  MasterReqB2: 8, 0;
+  MasterReqB3: 8, 0;
+  MasterReqB4: 8, 0;
+  MasterReqB5: 8, 0;
+  MasterReqB6: 8, 0;
+  MasterReqB7: 8, 0;
+  SlaveRespB0: 8, 0;
+  SlaveRespB1: 8, 0;
+  SlaveRespB2: 8, 0;
+  SlaveRespB3: 8, 0;
+  SlaveRespB4: 8, 0;
+  SlaveRespB5: 8, 0;
+  SlaveRespB6: 8, 0;
+  SlaveRespB7: 8, 0;
+}
+
+Frames {
+  MasterCmd: 0x10, MasterECU, 2 {
+    Cmd_Mode, 0;
+    Cmd_Counter, 2;
+    Cmd_Brightness, 8;
+  }
+  SeatTarget: 0x11, MasterECU, 2 {
+    Seat_TargetPos, 0;
+  }
+  LightConfig: 0x12, MasterECU, 1 {
+    Light_Threshold, 0;
+  }
+  SeatStatus: 0x20, SeatCtrl, 4 {
+    Seat_Position, 0;
+    Seat_Motor, 16;
+    Seat_Error, 18;
+    Seat_RespErr, 19;
+  }
+  SeatTemp: 0x21, SeatCtrl, 1 {
+    Seat_Temp, 0;
+  }
+  LightValue: 0x30, LightSensor, 3 {
+    Light_Lux, 0;
+    Light_Status, 16;
+    Light_RespErr, 18;
+  }
+}
+
+Diagnostic_frames {
+  MasterReq: 0x3c {
+    MasterReqB0, 0;
+    MasterReqB1, 8;
+    MasterReqB2, 16;
+    MasterReqB3, 24;
+    MasterReqB4, 32;
+    MasterReqB5, 40;
+    MasterReqB6, 48;
+    MasterReqB7, 56;
+  }
+  SlaveResp: 0x3d {
+    SlaveRespB0, 0;
+    SlaveRespB1, 8;
+    SlaveRespB2, 16;
+    SlaveRespB3, 24;
+    SlaveRespB4, 32;
+    SlaveRespB5, 40;
+    SlaveRespB6, 48;
+    SlaveRespB7, 56;
+  }
+}
+
+Node_attributes {
+  SeatCtrl {
+    LIN_protocol = "2.2";
+    configured_NAD = 0x01;
+    initial_NAD = 0x01;
+    product_id = 0x1234, 0x0001, 0;
+    response_error = Seat_RespErr;
+    P2_min = 50 ms;
+    ST_min = 0 ms;
+    N_As_timeout = 1000 ms;
+    N_Cr_timeout = 1000 ms;
+    configurable_frames {
+      MasterCmd;
+      SeatTarget;
+      SeatStatus;
+      SeatTemp;
+    }
+  }
+  LightSensor {
+    LIN_protocol = "2.2";
+    configured_NAD = 0x02;
+    initial_NAD = 0x02;
+    product_id = 0x1234, 0x0002, 0;
+    response_error = Light_RespErr;
+    P2_min = 50 ms;
+    ST_min = 0 ms;
+    N_As_timeout = 1000 ms;
+    N_Cr_timeout = 1000 ms;
+    configurable_frames {
+      MasterCmd;
+      LightConfig;
+      LightValue;
+    }
+  }
+}
+
+Schedule_tables {
+  NormalTable {
+    MasterCmd delay 10 ms;
+    SeatTarget delay 10 ms;
+    LightConfig delay 10 ms;
+    SeatStatus delay 10 ms;
+    SeatTemp delay 10 ms;
+    LightValue delay 10 ms;
+  }
+  FastSeat {
+    MasterCmd delay 10 ms;
+    SeatStatus delay 5 ms;
+    SeatTarget delay 10 ms;
+    SeatStatus delay 5 ms;
+  }
+  DiagTable {
+    MasterReq delay 10 ms;
+    SlaveResp delay 10 ms;
+  }
+}
+
+Signal_encoding_types {
+  ModeEncoding {
+    logical_value, 0, "Off";
+    logical_value, 1, "Normal";
+    logical_value, 2, "Eco";
+    logical_value, 3, "Error";
+  }
+  PositionEncoding {
+    physical_value, 0, 65534, 0.1, 0, "mm";
+    logical_value, 65535, "Invalid";
+  }
+  MotorEncoding {
+    logical_value, 0, "Stopped";
+    logical_value, 1, "Forward";
+    logical_value, 2, "Backward";
+    logical_value, 3, "Blocked";
+  }
+  TempEncoding {
+    physical_value, 0, 250, 0.5, -40, "degC";
+    logical_value, 255, "Invalid";
+  }
+  LuxEncoding {
+    physical_value, 0, 65000, 1, 0, "lux";
+  }
+  StatusEncoding {
+    logical_value, 0, "OK";
+    logical_value, 1, "Saturated";
+    logical_value, 2, "Fault";
+    logical_value, 3, "NotAvailable";
+  }
+  PercentEncoding {
+    physical_value, 0, 200, 0.5, 0, "%";
+  }
+}
+
+Signal_representation {
+  ModeEncoding: Cmd_Mode;
+  PositionEncoding: Seat_Position, Seat_TargetPos;
+  MotorEncoding: Seat_Motor;
+  TempEncoding: Seat_Temp;
+  LuxEncoding: Light_Lux;
+  StatusEncoding: Light_Status;
+  PercentEncoding: Cmd_Brightness;
+}
