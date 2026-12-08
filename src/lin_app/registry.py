@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from lin_core.bus import ChannelInfo, LinBus
 from lin_core.ldf.model import LdfModel
 from lin_hw.simulated import SimulatedBus
+from lin_hw.vector import VectorXlBus, channel_infos, load_xlapi
 
 # factory(ldf, channel_id) -> bus; channel_id None means "the backend's default"
 BusFactory = Callable[[LdfModel | None, str | None], LinBus]
@@ -71,3 +72,14 @@ def _simulated_channels() -> list[ChannelInfo]:
 
 
 register_backend("simulated", lambda ldf, _channel: SimulatedBus(ldf), _simulated_channels)
+
+
+def _vector_channels() -> list[ChannelInfo]:
+    return channel_infos(load_xlapi())  # raises XlNotAvailableError without the Vector driver
+
+
+register_backend(
+    "vector",
+    lambda ldf, channel_id: VectorXlBus(load_xlapi, channel_id, ldf),
+    _vector_channels,
+)
