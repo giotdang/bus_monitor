@@ -10,6 +10,7 @@ from lin_app.connection import ConnectionSetupError, open_session
 from lin_app.session import Session, SessionState
 from lin_core.types import LinEvent, Role
 from lin_gui.connect_dialog import ConnectDialog
+from lin_gui.responder_dock import ResponderDock
 from lin_gui.scheduler_dock import SchedulerDock
 from lin_gui.trace_dock import TraceDock
 
@@ -56,6 +57,9 @@ class MainWindow(QMainWindow):
         self.scheduler_dock = SchedulerDock(self)
         self.docks["Scheduler"].setWidget(self.scheduler_dock)
         self.session_changed.connect(self.scheduler_dock.set_session)
+        self.responder_dock = ResponderDock(self)
+        self.docks["Responder"].setWidget(self.responder_dock)
+        self.session_changed.connect(self.responder_dock.set_session)
         self.setCentralWidget(None)  # type: ignore[arg-type]
         self._layout_docks()
 

@@ -1,0 +1,161 @@
+"""Task 2.6: Responder dock (offscreen)."""
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QComboBox
+
+from lin_app.connection import ConnectionRequest, open_session
+from lin_app.session import Session
+from lin_core.bus import ChannelInfo
+from lin_core.types import Fault, LinVersion, Role
+from lin_gui.responder_dock import ResponderDock, parse_hex_bytes, parse_value
+
+SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
+SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
+
+
+def make(role: Role = Role.MASTER) -> tuple[ResponderDock, Session]:
+    session = open_session(ConnectionRequest(SIM, role, 19200, LinVersion.V2_2, SAMPLE))
+    dock = ResponderDock()
+    dock.set_session(session)
+    return dock, session
+
+
+def check_node(dock: ResponderDock, name: str) -> None:
+    for i in range(dock._nodes.count()):
+        item = dock._nodes.item(i)
+        if item is not None and item.text() == name:
+            item.setCheckState(Qt.CheckState.Checked)
+            return
+    raise AssertionError(f"node {name} not listed")
+
+
+def first_slave(session: Session) -> str:
+    assert session.ldf is not None
+    return session.ldf.slaves[0].name
+
+
+def test_parsers() -> None:
+    assert parse_hex_bytes("4A 55 93") == bytes([0x4A, 0x55, 0x93])
+    assert parse_hex_bytes("0x4a,0x55") == bytes([0x4A, 0x55])
+    for bad in ("", "ZZ", "00 " * 9):
+        try:
+            parse_hex_bytes(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"{bad!r} should be refused")
+    assert parse_value("12") == 12
+    assert parse_value("0x10") == 16
+    assert parse_value("3.5") == 3.5
+    assert parse_value("Eco") == "Eco"
+
+
+def test_simulating_a_node_fills_the_table(qapp: QApplication) -> None:
+    dock, session = make()
+    assert dock._table.rowCount() == 0
+    node = first_slave(session)
+    check_node(dock, node)
+    assert node in session.responder.simulated_nodes
+    assert dock._table.rowCount() >= 1
+    node_item = dock._table.item(0, 3)
+    assert node_item is not None
+    assert node_item.text() == node
+
+
+def test_editing_data_and_enable_reach_the_responder(qapp: QApplication) -> None:
+    dock, session = make()
+    check_node(dock, first_slave(session))
+    frame_id = session.responder.states()[0].frame_id
+    length = len(session.responder.states()[0].data)
+    data_item = dock._table.item(0, 4)
+    assert data_item is not None
+    data_item.setText(" ".join(["AB"] * length))
+    state = session.responder.state(frame_id)
+    assert state is not None
+    assert state.data == bytes([0xAB] * length)
+    on_item = dock._table.item(0, 0)
+    assert on_item is not None
+    on_item.setCheckState(Qt.CheckState.Unchecked)
+    state = session.responder.state(frame_id)
+    assert state is not None
+    assert not state.enabled
+
+
+def test_bad_data_is_refused_and_table_restored(qapp: QApplication) -> None:
+    dock, session = make()
+    check_node(dock, first_slave(session))
+    before = session.responder.states()[0].data
+    data_item = dock._table.item(0, 4)
+    assert data_item is not None
+    data_item.setText("not hex")
+    assert session.responder.states()[0].data == before
+    assert dock._hint.text() != ""
+    restored = dock._table.item(0, 4)
+    assert restored is not None
+    assert restored.text() == before.hex(" ").upper()
+
+
+def test_fault_combo(qapp: QApplication) -> None:
+    dock, session = make()
+    check_node(dock, first_slave(session))
+    frame_id = session.responder.states()[0].frame_id
+    combo = dock._table.cellWidget(0, 5)
+    assert isinstance(combo, QComboBox)
+    combo.setCurrentIndex(2)
+    state = session.responder.state(frame_id)
+    assert state is not None
+    assert state.fault is Fault.WRONG_CHECKSUM
+    combo.setCurrentIndex(0)
+    state = session.responder.state(frame_id)
+    assert state is not None
+    assert state.fault is None
+
+
+def test_signal_edit_changes_the_response(qapp: QApplication) -> None:
+    dock, session = make()
+    check_node(dock, "LightSensor")  # LightValue (0x30) starts with Light_Lux, a physical signal
+    row = next(
+        r
+        for r in range(dock._table.rowCount())
+        if dock._frame_id_of_row(r) == 0x30
+    )
+    dock._table.selectRow(row)
+    name_item = dock._signals.item(0, 0)
+    value_item = dock._signals.item(0, 1)
+    assert name_item is not None
+    assert value_item is not None
+    assert name_item.text() == "Light_Lux"
+    before = session.responder.state(0x30)
+    assert before is not None
+    value_item.setText("1000")
+    after = session.responder.state(0x30)
+    assert after is not None
+    assert after.data != before.data
+    lux = next(s for s in session.responder.decoded(0x30) if s.name == "Light_Lux")
+    assert lux.physical == 1000
+    # a value the signal cannot hold is refused and the response stays as it was
+    value_item = dock._signals.item(0, 1)
+    assert value_item is not None
+    value_item.setText("not a number")
+    still = session.responder.state(0x30)
+    assert still is not None
+    assert still.data == after.data
+
+
+def test_add_and_remove_response(qapp: QApplication) -> None:
+    dock, session = make()
+    dock._add_id.setValue(0x2A)
+    dock.add_response()
+    assert session.responder.state(0x2A) is not None
+    assert dock.selected_frame_id() == 0x2A
+    dock.remove_selected()
+    assert session.responder.state(0x2A) is None
+
+
+def test_slave_cannot_simulate_master(qapp: QApplication) -> None:
+    dock, session = make(Role.SLAVE)
+    assert session.ldf is not None
+    check_node(dock, session.ldf.master.name)
+    assert "master" in dock._hint.text().lower()
+    assert not session.responder.simulated_nodes
