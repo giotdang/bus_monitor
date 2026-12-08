@@ -233,9 +233,9 @@ def test_reset_and_validation() -> None:
 def test_clear_gives_the_buffer_back() -> None:
     store = TraceStore(1000)
     store.extend(LinEvent(t_us=i, kind=EventKind.NO_RESPONSE, frame_id=1) for i in range(10))
-    old_buffer = store._buf  # noqa: SLF001
+    old_buffer = store._buf
     store.clear()
     assert len(store) == 0
-    assert store._buf is not old_buffer  # noqa: SLF001
+    assert store._buf is not old_buffer
     store.append(LinEvent(t_us=99, kind=EventKind.NO_RESPONSE, frame_id=2))
     assert store[0].frame_id == 2
