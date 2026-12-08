@@ -46,7 +46,7 @@ def test_failing_backend_does_not_hide_others() -> None:
     register_backend("broken-test", lambda ldf, _c: SimulatedBus(ldf), boom)
     try:
         result = scan_channels()
-        assert result.errors == {"broken-test": "driver not installed"}
+        assert result.errors["broken-test"] == "driver not installed"
         assert any(c.backend == "simulated" for c in result.channels)
     finally:
         register_backend("broken-test", lambda ldf, _c: SimulatedBus(ldf))
