@@ -46,6 +46,13 @@ class Direction(Enum):
     TX = 2  # response was sent by this channel
 
 
+class Fault(Enum):
+    """Deliberate response faults for testing an ECU (TX-07) or the app itself."""
+
+    NO_RESPONSE = 1  # stay silent after the header
+    WRONG_CHECKSUM = 2  # answer with the other checksum model
+
+
 class EventKind(Enum):
     FRAME = 1
     NO_RESPONSE = 2
