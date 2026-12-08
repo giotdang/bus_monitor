@@ -24,10 +24,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
+      # setup-uv with python-version already creates and activates .venv
       - name: Install
-        run: |
-          uv venv
-          uv pip install -e ".[dev]"
+        run: uv pip install -e ".[dev]"
 
       - name: Ruff lint
         run: uv run --no-sync ruff check .
