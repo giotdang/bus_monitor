@@ -205,3 +205,21 @@ def test_needs_an_open_bus_and_an_ldf_for_signals(demo_model: LdfModel) -> None:
     assert bare.decoded(0x05) == []
     bus.start()
     assert answer(bus, 0x05).kind is EventKind.CHECKSUM_ERROR
+
+
+def test_table_can_be_prepared_while_the_bus_is_closed(demo_model: LdfModel) -> None:
+    config = BusConfig(channel="sim:0", role=Role.SLAVE, version=LinVersion.V2_2)
+    bus = SimulatedBus(demo_model, clock=FakeClock(), virtual_nodes=[])
+    responder = SlaveResponder(bus, demo_model, config)
+    with pytest.raises(ValueError, match="cannot simulate the master"):
+        responder.simulate_nodes({"MasterECU"})  # role comes from the given config
+    responder.simulate_nodes({"LightSensor"})
+    responder.inject_fault(0x30, Fault.WRONG_CHECKSUM)
+    responder.remove(0x30)
+    responder.simulate_nodes({"LightSensor"})
+    bus.open(config)
+    bus.start()
+    responder.apply_all()
+    assert answer(bus, 0x30).kind is EventKind.FRAME
+    with pytest.raises(BusError, match="not open"):
+        SlaveResponder(SimulatedBus(demo_model), demo_model).simulate_nodes({"LightSensor"})
