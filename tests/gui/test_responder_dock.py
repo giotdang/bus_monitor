@@ -115,11 +115,7 @@ def test_fault_combo(qapp: QApplication) -> None:
 def test_signal_edit_changes_the_response(qapp: QApplication) -> None:
     dock, session = make()
     check_node(dock, "LightSensor")  # LightValue (0x30) starts with Light_Lux, a physical signal
-    row = next(
-        r
-        for r in range(dock._table.rowCount())
-        if dock._frame_id_of_row(r) == 0x30
-    )
+    row = next(r for r in range(dock._table.rowCount()) if dock._frame_id_of_row(r) == 0x30)
     dock._table.selectRow(row)
     name_item = dock._signals.item(0, 0)
     value_item = dock._signals.item(0, 1)
