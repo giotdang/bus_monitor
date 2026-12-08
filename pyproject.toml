@@ -1,0 +1,89 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lin-monitor"
+version = "0.1.0"
+description = "LIN bus monitor and simulator for Vector hardware (VN1611), CANoe-like for LIN"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "ldfparser>=0.26,<0.27",
+]
+
+[project.optional-dependencies]
+gui = [
+    "PySide6>=6.7",
+]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=5",
+    "hypothesis>=6.100",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "import-linter>=2.1",
+    "pre-commit>=3.7",
+]
+
+[project.scripts]
+lin-monitor = "lin_gui.main:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lin_core", "src/lin_hw", "src/lin_app", "src/lin_gui"]
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "hil: needs a real Vector VN1611 on Windows (skipped by default)",
+]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PT"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+packages = ["lin_core", "lin_hw", "lin_app", "lin_gui"]
+warn_unused_configs = true
+warn_unused_ignores = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["lin_core", "lin_core.*"]
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["ldfparser", "ldfparser.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------- import-linter
+[tool.importlinter]
+root_packages = ["lin_core", "lin_hw", "lin_app", "lin_gui"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layers: gui -> app -> hw -> core"
+type = "layers"
+layers = ["lin_gui", "lin_app", "lin_hw", "lin_core"]
+
+[[tool.importlinter.contracts]]
+name = "lin_core stays pure (no Qt, no ctypes)"
+type = "forbidden"
+source_modules = ["lin_core"]
+forbidden_modules = ["PySide6", "ctypes"]
+
+[[tool.importlinter.contracts]]
+name = "lin_app does not depend on Qt"
+type = "forbidden"
+source_modules = ["lin_app"]
+forbidden_modules = ["PySide6"]
