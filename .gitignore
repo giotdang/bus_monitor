@@ -15,3 +15,6 @@ htmlcov/
 *.asc.tmp
 .idea/
 .vscode/
+
+# wheel files for the offline setup (large; see packages/README.txt)
+packages/*.whl

@@ -17,13 +17,23 @@ Hướng phụ thuộc `lin_gui → lin_app → lin_hw → lin_core` được ki
 
 `samples/demo_lin22.ldf` là LDF mẫu tự viết (giả định), dùng cho phát triển và test cho đến khi có LDF thật.
 
+## Cài đặt trên Windows (không cần internet)
+
+Cần Python 3.12 (64-bit). Các file wheel nằm trong thư mục `packages\` (không đưa vào git vì lớn, khoảng 80 MB).
+
+1. Trên máy có internet, chạy một lần `download_packages.bat` để tải wheel vào `packages\` (thêm `/dev` nếu cần cả công cụ phát triển).
+2. Chép cả thư mục dự án, gồm `packages\`, sang máy đích rồi chạy `setup.bat`: script tạo `.venv`, cài thư viện từ wheel (`--no-index`) và cài chính dự án.
+3. Chạy chương trình bằng `run.bat`.
+
+`setup.bat` nhận `/dev` (cài thêm pytest, ruff, mypy...), `/recreate` (xóa `.venv` cũ) và `/nopause`. Phiên bản thư viện được ghim trong `requirements.txt`, `requirements-dev.txt` và `requirements-build.txt`; tạo lại bằng `uv pip compile` (lệnh nằm ở dòng đầu mỗi file) sau khi đổi `pyproject.toml`.
+
 ## Phát triển
 
 Cần Python 3.12+ và [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv venv
-uv pip install -e ".[dev]"        # thêm ",gui" để cài PySide6
+uv pip install -e ".[dev]"        # thêm ",gui" để cài PySide6 (bản Essentials, đủ cho giao diện)
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run lint-imports
