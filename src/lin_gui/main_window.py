@@ -10,6 +10,7 @@ from lin_app.connection import ConnectionSetupError, open_session
 from lin_app.session import Session, SessionState
 from lin_core.types import LinEvent, Role
 from lin_gui.connect_dialog import ConnectDialog
+from lin_gui.trace_dock import TraceDock
 
 DRAIN_INTERVAL_MS = 50
 DOCK_TITLES = ("Trace", "Scheduler", "Responder", "Signals && statistics")
@@ -43,10 +44,14 @@ class MainWindow(QMainWindow):
         self.docks: dict[str, QDockWidget] = {}
         for title in DOCK_TITLES:
             clean = title.replace("&&", "&")
-            dock = QDockWidget(clean, self)
+            dock = QDockWidget(title, self)
             dock.setObjectName(clean)
             dock.setWidget(QWidget())
             self.docks[clean] = dock
+        self.trace_dock = TraceDock(self)
+        self.docks["Trace"].setWidget(self.trace_dock)
+        self.events_drained.connect(self.trace_dock.on_events)
+        self.session_changed.connect(self.trace_dock.set_session)
         self.setCentralWidget(None)  # type: ignore[arg-type]
         self._layout_docks()
 

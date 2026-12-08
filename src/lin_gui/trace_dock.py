@@ -1,0 +1,226 @@
+"""Trace window: Scroll mode (every event) and Fixed mode (one row per frame id)."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QSize
+from PySide6.QtGui import QFont, QPainter, QTextDocument
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QButtonGroup,
+    QCheckBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QStackedWidget,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QTreeView,
+    QVBoxLayout,
+    QWidget,
+)
+
+from lin_app.session import Session
+from lin_app.trace_presenter import FixedTable
+from lin_core.trace_store import TraceStore
+from lin_core.types import LinEvent
+from lin_gui.trace_models import HTML_ROLE, FixedModel, ScrollModel
+
+SCROLL, FIXED = 0, 1
+# initial column widths in pixels (the user can drag them)
+SCROLL_WIDTHS = (110, 40, 55, 170, 40, 190, 80, 330, 120)
+FIXED_WIDTHS = (80, 170, 40, 70, 200, 200, 330, 160)
+
+
+class _HtmlDelegate(QStyledItemDelegate):
+    """Paints cells that carry HTML (changed bytes highlighted) in Fixed mode."""
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
+        html = index.data(HTML_ROLE)
+        if not html:
+            super().paint(painter, option, index)
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else None
+        if style is not None:
+            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        doc = QTextDocument()
+        doc.setDefaultFont(opt.font)
+        doc.setHtml(html)
+        doc.setTextWidth(-1)
+        painter.save()
+        painter.translate(
+            opt.rect.left() + 3, opt.rect.top() + (opt.rect.height() - doc.size().height()) / 2
+        )
+        doc.drawContents(painter)
+        painter.restore()
+
+    def sizeHint(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> QSize:
+        return super().sizeHint(option, index)
+
+
+class TraceDock(QWidget):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._session: Session | None = None
+        self._fixed_table = FixedTable()
+        self._scroll = ScrollModel(TraceStore(1), None, self)  # placeholder until connected
+        self._fixed = FixedModel(self._fixed_table, None, self)
+
+        # ----- toolbar
+        self._filter = QLineEdit()
+        self._filter.setPlaceholderText("ID / frame / signal name")
+        self._filter.setClearButtonEnabled(True)
+        self._errors_only = QCheckBox("Errors only")
+        self._decoded = QCheckBox("Decoded")
+        self._decoded.setChecked(True)
+        self._autoscroll = QCheckBox("Auto-scroll")
+        self._autoscroll.setChecked(True)
+        self._expand = QPushButton("Expand all")
+        self._collapse = QPushButton("Collapse all")
+        self._scroll_button = QPushButton("Scroll")
+        self._fixed_button = QPushButton("Fixed")
+        for button in (self._scroll_button, self._fixed_button):
+            button.setCheckable(True)
+        self._scroll_button.setChecked(True)
+        self._modes = QButtonGroup(self)
+        self._modes.setExclusive(True)
+        self._modes.addButton(self._scroll_button, SCROLL)
+        self._modes.addButton(self._fixed_button, FIXED)
+        self.clear_button = QPushButton("Clear")
+        self._count = QLabel("0 events")
+
+        bar = QHBoxLayout()
+        for widget in (
+            self._filter, self._errors_only, self._decoded, self._autoscroll,
+            self._expand, self._collapse,
+        ):  # fmt: skip
+            bar.addWidget(widget, 1 if widget is self._filter else 0)
+        bar.addStretch(1)
+        bar.addWidget(QLabel("Mode:"))
+        bar.addWidget(self._scroll_button)
+        bar.addWidget(self._fixed_button)
+        bar.addWidget(self.clear_button)
+
+        # ----- views
+        self.scroll_view = self._make_view(self._scroll, SCROLL_WIDTHS)
+        self.fixed_view = self._make_view(self._fixed, FIXED_WIDTHS)
+        self.fixed_view.setItemDelegateForColumn(5, _HtmlDelegate(self.fixed_view))
+        self._stack = QStackedWidget()
+        self._stack.addWidget(self.scroll_view)
+        self._stack.addWidget(self.fixed_view)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.addLayout(bar)
+        layout.addWidget(self._stack, 1)
+        layout.addWidget(self._count)
+
+        self._filter.textChanged.connect(self._apply_filter)
+        self._errors_only.toggled.connect(self._apply_filter)
+        self._decoded.toggled.connect(self._apply_decoded_column)
+        self._modes.idToggled.connect(self._on_mode)
+        self._expand.clicked.connect(self._expand_all)
+        self._collapse.clicked.connect(self._collapse_all)
+        self.clear_button.clicked.connect(self.clear)
+        self._apply_decoded_column()
+
+    @staticmethod
+    def _make_view(model: ScrollModel | FixedModel, widths: tuple[int, ...]) -> QTreeView:
+        view = QTreeView()
+        view.setModel(model)
+        view.setUniformRowHeights(True)
+        view.setAlternatingRowColors(True)
+        view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        view.setRootIsDecorated(True)
+        view.setItemsExpandable(True)
+        view.setFont(_mono(view.font()))
+        for column, width in enumerate(widths):
+            view.setColumnWidth(column, width)
+        view.header().setStretchLastSection(True)
+        return view
+
+    # ------------------------------------------------------------ session
+
+    def set_session(self, session: Session | None) -> None:
+        self._session = session
+        self._fixed_table.clear()
+        ldf = session.ldf if session is not None else None
+        if session is not None:
+            self._scroll.set_store(session.trace, ldf)
+        self._fixed.set_ldf(ldf)
+        self._apply_filter()
+        self._update_count()
+
+    def on_events(self, events: list[LinEvent]) -> None:
+        """Connected to ``MainWindow.events_drained``."""
+        if self._session is None:
+            return
+        added = self._scroll.refresh()
+        touched = self._fixed_table.update(events)
+        self._fixed.refresh(touched)
+        if added and self._autoscroll.isChecked() and self._stack.currentIndex() == SCROLL:
+            self.scroll_view.scrollToBottom()
+        self._update_count()
+
+    def clear(self) -> None:
+        """Remove every frame from the window and free the memory they used."""
+        if self._session is not None:
+            self._session.trace.clear()
+            self._session.stats.reset()
+        self._fixed_table.clear()
+        self._scroll.set_store(self._scroll._store, self._scroll._ldf)
+        self._fixed.rebuild()
+        self._update_count()
+
+    # ------------------------------------------------------------ view settings
+
+    def _apply_filter(self) -> None:
+        text, errors = self._filter.text(), self._errors_only.isChecked()
+        self._scroll.set_filter(text, errors)
+        self._fixed.set_filter(text, errors)
+        self._update_count()
+
+    def _apply_decoded_column(self) -> None:
+        show = self._decoded.isChecked()
+        self.scroll_view.setColumnHidden(self._scroll.decoded_column, not show)
+        self.fixed_view.setColumnHidden(self._fixed.decoded_column, not show)
+
+    def _on_mode(self, mode: int, checked: bool) -> None:
+        if checked:
+            self._stack.setCurrentIndex(mode)
+            self._update_count()
+
+    def _current_view(self) -> QTreeView:
+        return self.fixed_view if self._stack.currentIndex() == FIXED else self.scroll_view
+
+    def _expand_all(self) -> None:
+        self._current_view().expandAll()
+
+    def _collapse_all(self) -> None:
+        self._current_view().collapseAll()
+
+    @property
+    def mode(self) -> int:
+        return self._stack.currentIndex()
+
+    def _update_count(self) -> None:
+        if self._stack.currentIndex() == FIXED:
+            self._count.setText(f"{self._fixed.top_count()} frame ids")
+        else:
+            self._count.setText(f"{self._scroll.top_count():,} events")
+
+
+def _mono(font: QFont) -> QFont:
+    font.setFamilies(["Consolas", "DejaVu Sans Mono", "monospace"])
+    return font

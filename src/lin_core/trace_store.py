@@ -136,8 +136,13 @@ class TraceStore:
             self._dropped_by_ring += pushed_out
 
     def clear(self) -> None:
-        """Forget all held events (the sequence numbers keep counting)."""
+        """Forget all held events (the sequence numbers keep counting).
+
+        The buffer is replaced by a fresh zeroed one, so the memory the old
+        events occupied is given back (the new pages are not touched until used).
+        """
         self._first_seq = self._total
+        self._buf = bytearray(self._capacity * ROW_BYTES)
 
     # ------------------------------------------------------------ reading
 
