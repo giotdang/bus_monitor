@@ -152,3 +152,27 @@ def test_running_flag(demo_model: LdfModel, n: int) -> None:
     assert dispatcher.running
     dispatcher.stop()
     assert not dispatcher.running
+
+
+def test_events_carry_network_id(demo_model: LdfModel) -> None:
+    bus = running_bus(demo_model)
+    dispatcher = EventDispatcher(bus, network=7, poll_s=0.01)
+    dispatcher.start()
+    bus.send_header(0x20)
+    dispatcher.post(LinEvent(0, EventKind.MARKER))
+    dispatcher.stop()
+    events = dispatcher.drain()
+    assert len(events) == 2
+    assert {e.network for e in events} == {7}
+
+
+def test_bus_failure_event_carries_network_id() -> None:
+    bus: LinBus = ExplodingBus()
+    bus.open(LinConfig(channel="sim:0", role=Role.MASTER))
+    bus.start()
+    dispatcher = EventDispatcher(bus, network=3, poll_s=0.01)
+    dispatcher.start()
+    wait_for(lambda: dispatcher.error is not None)
+    dispatcher.stop()
+    (event,) = dispatcher.drain()
+    assert (event.kind, event.network) == (EventKind.BUS_ERROR, 3)

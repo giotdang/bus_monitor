@@ -1,17 +1,20 @@
-"""Turn the user's choices in the Connect dialog into a ready Session (Qt-free)."""
+"""Turn the user's choices in the Connect dialog into a connected Measurement (Qt-free).
+
+The Connect dialog still sets up one LIN network; Network setup replaces it in phase 4.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
-from bm_app.registry import create_bus_for
-from bm_app.session import Session
+from bm_app.measurement import Measurement
+from bm_app.registry import NetworkSetupError
 from bm_app.settings import ConnectSettings
 from bm_core.bus import ChannelInfo
-from bm_core.ldf.loader import load_ldf
-from bm_core.ldf.model import LdfModel
-from bm_core.types import LinConfig, LinVersion, Role
+from bm_core.config import MeasurementConfig
+from bm_core.network import BusKind, LinParams, NetworkDef
+from bm_core.types import LinVersion, Role
 
 
 class ConnectionSetupError(RuntimeError):
@@ -35,24 +38,35 @@ def check_request(request: ConnectionRequest) -> None:
         raise ConnectionSetupError(f"{request.channel.device} is in use by another application")
 
 
-def load_request_ldf(path: Path | None) -> LdfModel | None:
-    if path is None:
-        return None
-    result = load_ldf(path)
-    if result.model is None:
-        first = result.errors[0].message if result.errors else "unknown error"
-        raise ConnectionSetupError(f"Cannot load LDF: {first}")
-    return result.model
-
-
-def open_session(request: ConnectionRequest) -> Session:
-    check_request(request)
-    ldf = load_request_ldf(request.ldf_path)
+def config_from_request(request: ConnectionRequest) -> MeasurementConfig:
+    """A configuration with the one LIN network the Connect dialog describes."""
     try:
-        config = LinConfig(request.channel.device, request.role, request.baudrate, request.version)
+        params = LinParams(request.role, request.baudrate, request.version)
     except ValueError as exc:
         raise ConnectionSetupError(str(exc)) from exc
-    return Session(create_bus_for(request.channel, ldf), config, ldf)
+    net = NetworkDef(
+        id=1,
+        name="LIN1",
+        kind=BusKind.LIN,
+        channel=request.channel.ref,
+        params=params,
+        databases=(str(request.ldf_path),) if request.ldf_path is not None else (),
+    )
+    return MeasurementConfig(networks=(net,))
+
+
+def open_measurement(request: ConnectionRequest) -> Measurement:
+    """Check the request, then connect its network; any failure is a ConnectionSetupError."""
+    check_request(request)
+    measurement = Measurement(config_from_request(request))
+    try:
+        report = measurement.connect()
+    except NetworkSetupError as exc:
+        raise ConnectionSetupError(str(exc)) from exc
+    if report.failed:
+        measurement.disconnect()
+        raise ConnectionSetupError(next(iter(report.failed.values())))
+    return measurement
 
 
 def settings_from_request(request: ConnectionRequest) -> ConnectSettings:
