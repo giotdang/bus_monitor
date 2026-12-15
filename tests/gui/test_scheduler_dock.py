@@ -5,8 +5,8 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from bm_app.connection import ConnectionRequest, open_session
-from bm_app.session import Session
+from bm_app.connection import ConnectionRequest, open_measurement
+from bm_app.measurement import NetworkRuntime
 from bm_core.bus import ChannelInfo
 from bm_core.types import LinVersion, Role
 from bm_gui.scheduler_dock import SchedulerDock
@@ -15,10 +15,12 @@ SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
 
 
-def make(role: Role) -> tuple[SchedulerDock, Session]:
-    session = open_session(ConnectionRequest(SIM, role, 19200, LinVersion.V2_2, SAMPLE))
+def make(role: Role) -> tuple[SchedulerDock, NetworkRuntime]:
+    session = open_measurement(
+        ConnectionRequest(SIM, role, 19200, LinVersion.V2_2, SAMPLE)
+    ).runtime(1)
     dock = SchedulerDock()
-    dock.set_session(session)
+    dock.set_runtime(session)
     return dock, session
 
 

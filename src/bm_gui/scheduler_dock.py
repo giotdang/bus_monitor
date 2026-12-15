@@ -18,9 +18,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from bm_app.session import Session, SessionState
+from bm_app.measurement import NetworkRuntime, NetworkState
 from bm_core.ldf.model import ScheduleDef
-from bm_core.scheduler import periodic_table
+from bm_core.scheduler import Scheduler, periodic_table
 from bm_core.types import Role
 
 REFRESH_MS = 200
@@ -33,7 +33,7 @@ _CURRENT_FG = QBrush(QColor("#0b2e52"))
 class SchedulerDock(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._session: Session | None = None
+        self._runtime: NetworkRuntime | None = None
         self._tables: list[ScheduleDef] = []
         self._shown_current = -2
 
@@ -96,13 +96,16 @@ class SchedulerDock(QWidget):
         self._timer.start()
         self.refresh()
 
-    # ------------------------------------------------------------ session
+    # ------------------------------------------------------------ runtime
 
-    def set_session(self, session: Session | None) -> None:
-        self._session = session
+    def set_runtime(self, runtime: NetworkRuntime | None) -> None:
+        """Show the schedule of a LIN network; anything else clears the dock."""
+        if runtime is not None and runtime.scheduler is None:
+            runtime = None
+        self._runtime = runtime
         self._tables = []
-        if session is not None and session.ldf is not None:
-            self._tables = list(session.ldf.schedules.values())
+        if runtime is not None and runtime.ldf is not None:
+            self._tables = list(runtime.ldf.schedules.values())
         self._reload_tables()
         self.refresh()
 
@@ -125,13 +128,13 @@ class SchedulerDock(QWidget):
     def run_selected(self) -> None:
         table = self.selected_table()
         if table is not None and self._can_send():
-            assert self._session is not None
-            self._session.scheduler.run(table)  # switches when already running
+            assert self._runtime is not None
+            _scheduler(self._runtime).run(table)  # switches when already running
             self.refresh()
 
     def stop_schedule(self) -> None:
-        if self._session is not None:
-            self._session.scheduler.stop()
+        if self._runtime is not None:
+            _scheduler(self._runtime).stop()
             self.refresh()
 
     def add_periodic(self) -> None:
@@ -142,14 +145,14 @@ class SchedulerDock(QWidget):
 
     def send_once(self) -> None:
         if self._can_send():
-            assert self._session is not None
-            self._session.scheduler.add_oneshot(self._frame_id.value())
+            assert self._runtime is not None
+            _scheduler(self._runtime).add_oneshot(self._frame_id.value())
 
     def _on_table_selected(self) -> None:
         self._show_slots()
         table = self.selected_table()
-        if table is not None and self._session is not None and self._session.scheduler.running:
-            self._session.scheduler.switch(table)  # takes effect at the end of the current slot
+        if table is not None and self._runtime is not None and _scheduler(self._runtime).running:
+            _scheduler(self._runtime).switch(table)  # takes effect at the end of the current slot
 
     # ------------------------------------------------------------ display
 
@@ -159,7 +162,7 @@ class SchedulerDock(QWidget):
         self._shown_current = -2
         if table is None:
             return
-        ldf = self._session.ldf if self._session is not None else None
+        ldf = self._runtime.ldf if self._runtime is not None else None
         self._slots.setRowCount(len(table.slots))
         for row, slot in enumerate(table.slots):
             name = slot.label
@@ -170,25 +173,25 @@ class SchedulerDock(QWidget):
                 self._slots.setItem(row, col, QTableWidgetItem(text))
 
     def _can_send(self) -> bool:
-        session = self._session
+        runtime = self._runtime
         return (
-            session is not None
-            and session.state is SessionState.RUNNING
-            and session.config.role is Role.MASTER
+            runtime is not None
+            and runtime.state is NetworkState.RUNNING
+            and _role(runtime) is Role.MASTER
         )
 
     def refresh(self) -> None:
         """Enable controls, highlight the slot being sent and show the jitter."""
-        session = self._session
+        runtime = self._runtime
         can = self._can_send()
-        running = bool(session is not None and session.scheduler.running)
+        running = bool(runtime is not None and _scheduler(runtime).running)
         self._run.setEnabled(can and self.selected_table() is not None)
         self._run.setText("Switch" if running else "Run")
         self._stop.setEnabled(running)
         self._send_once.setEnabled(can)
-        if session is None:
+        if runtime is None:
             self._hint.setText("Not connected.")
-        elif session.config.role is not Role.MASTER:
+        elif _role(runtime) is not Role.MASTER:
             self._hint.setText("The schedule runs only in the Master role.")
         elif not can:
             self._hint.setText("Press Start to enable the schedule.")
@@ -196,11 +199,11 @@ class SchedulerDock(QWidget):
             self._hint.setText("No schedule table in the LDF: add a periodic table.")
         else:
             self._hint.setText("")
-        self._highlight_current(session)
-        self._show_jitter(session)
+        self._highlight_current(runtime)
+        self._show_jitter(runtime)
 
-    def _highlight_current(self, session: Session | None) -> None:
-        info = session.scheduler.current if session is not None else None
+    def _highlight_current(self, runtime: NetworkRuntime | None) -> None:
+        info = _scheduler(runtime).current if runtime is not None else None
         table = self.selected_table()
         current = -1
         if info is not None and table is not None and info.table == table.name:
@@ -217,8 +220,8 @@ class SchedulerDock(QWidget):
                 item.setBackground(_CURRENT_BG if on else QBrush(Qt.BrushStyle.NoBrush))
                 item.setForeground(_CURRENT_FG if on else QBrush(Qt.BrushStyle.NoBrush))
 
-    def _show_jitter(self, session: Session | None) -> None:
-        summary = session.scheduler.stats.summary() if session is not None else None
+    def _show_jitter(self, runtime: NetworkRuntime | None) -> None:
+        summary = _scheduler(runtime).stats.summary() if runtime is not None else None
         if summary is None:
             self._jitter.setText("Jitter: no data yet")
             return
@@ -229,3 +232,13 @@ class SchedulerDock(QWidget):
             f"max {summary.max_us / 1000:.2f} (target ±{JITTER_TARGET_US / 1000:g}) · {verdict} · "
             f"{summary.count:,} headers, {summary.resyncs} resync"
         )
+
+
+def _scheduler(runtime: NetworkRuntime) -> Scheduler:
+    assert runtime.scheduler is not None  # set_runtime only keeps LIN runtimes
+    return runtime.scheduler
+
+
+def _role(runtime: NetworkRuntime) -> Role:
+    assert runtime.config is not None
+    return runtime.config.role

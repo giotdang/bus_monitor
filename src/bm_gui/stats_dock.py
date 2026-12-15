@@ -13,9 +13,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from bm_app.session import Session
+from bm_app.measurement import NetworkRuntime
 from bm_app.signal_monitor import SignalMonitor, SignalValue
-from bm_core.types import EventKind, LinEvent
+from bm_core.types import BusEvent, EventKind, LinEvent
 
 _ERROR_LABELS = {
     EventKind.CHECKSUM_ERROR: "Checksum errors",
@@ -30,7 +30,7 @@ _COLUMNS = ("Frame", "Signal", "Value", "Raw", "Changes")
 class StatsDock(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._session: Session | None = None
+        self._runtime: NetworkRuntime | None = None
         self._monitor = SignalMonitor()
 
         self._load = QLabel("-")
@@ -64,22 +64,27 @@ class StatsDock(QWidget):
         layout.addWidget(self._table, 1)
         self._filter.textChanged.connect(self.refresh)
 
-    # ------------------------------------------------------------ session
+    # ------------------------------------------------------------ runtime
 
-    def set_session(self, session: Session | None) -> None:
-        self._session = session
-        self._monitor.set_ldf(session.ldf if session is not None else None)
+    def set_runtime(self, runtime: NetworkRuntime | None) -> None:
+        self._runtime = runtime
+        self._monitor.set_ldf(runtime.ldf if runtime is not None else None)
         self.refresh()
 
-    def on_events(self, events: list[LinEvent]) -> None:
-        """Connected to ``MainWindow.events_drained``."""
-        self._monitor.update(events)
+    def on_events(self, events: list[BusEvent]) -> None:
+        """Connected to ``MainWindow.events_drained``; keeps the events of its network."""
+        runtime = self._runtime
+        if runtime is None:
+            return
+        self._monitor.update(
+            [e for e in events if isinstance(e, LinEvent) and e.network == runtime.id]
+        )
         self.refresh()
 
     def clear(self) -> None:
         """Forget signal values and statistics (the Trace Clear button also calls this)."""
-        if self._session is not None:
-            self._session.stats.reset()
+        if self._runtime is not None:
+            self._runtime.stats.reset()
         self._monitor.clear()
         self.refresh()
 
@@ -90,14 +95,14 @@ class StatsDock(QWidget):
         self._show_signals()
 
     def _show_stats(self) -> None:
-        if self._session is None:
+        if self._runtime is None:
             for label in (self._load, self._rate):
                 label.setText("-")
             self._total.setText("0")
             self._errors.setText("0")
             self._error_detail.setText("")
             return
-        snap = self._session.stats.snapshot()
+        snap = self._runtime.stats.snapshot()
         self._load.setText(f"{snap.bus_load * 100:.0f} %")
         self._rate.setText(f"{snap.frames_per_s:.0f}")
         self._total.setText(f"{snap.total_events:,}")

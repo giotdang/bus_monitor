@@ -136,7 +136,7 @@ class NetworkRuntime:
             return self.config
         raise NetworkSetupError(f"{self.name}: no bus configuration for {self.kind.value}")
 
-    def start(self, offset_us: int, *, clear: bool = True) -> None:
+    def start(self, offset_us: int = 0, *, clear: bool = True) -> None:
         """Activate the channel and capture; event times get ``offset_us`` added.
 
         ``clear`` resets the statistics first.
