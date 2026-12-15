@@ -48,7 +48,10 @@ class ChannelInfo:
     channel_id: str  # backend-specific, stable enough to store in a project file
     device: str  # human readable, shown in the Connect dialog (English)
     roles: tuple[Role, ...] = (Role.MASTER, Role.SLAVE)
-    in_use: bool = False  # claimed by another application
+    in_use: bool = False  # claimed by another application; cannot be connected
+    #: the driver reports the channel active on the bus. Only a hint: the channel may be
+    #: free again by the time we connect, so connecting is allowed and the driver decides.
+    active: bool = False
     capabilities: BusCapabilities = BusCapabilities()
 
 
@@ -98,12 +101,18 @@ class LinBus(ABC):
                 self._state = BusState.OPEN
 
     def close(self) -> None:
+        """Release the channel. The backend's close hook runs even when stopping fails,
+        so a failing deactivate never leaves the hardware claimed."""
         with self._state_lock:
-            self.stop()
-            if self._state is BusState.OPEN:
-                self._do_close()
-            self._state = BusState.CLOSED
-            self._config = None
+            try:
+                self.stop()
+            finally:
+                try:
+                    if self._state is not BusState.CLOSED:
+                        self._do_close()
+                finally:
+                    self._state = BusState.CLOSED
+                    self._config = None
 
     def __enter__(self) -> LinBus:
         return self

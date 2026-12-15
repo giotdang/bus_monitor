@@ -134,17 +134,70 @@ def test_slave_role_and_old_version_without_ldf() -> None:
 
 
 def test_channel_in_use_by_another_application_is_refused() -> None:
-    busy = default_vn1611_channel()
-    busy = (
-        busy.__class__(**{**busy.__dict__, "on_bus": True}) if hasattr(busy, "__dict__") else busy
-    )
-    api = FakeXlApi([_with(busy, on_bus=True)])
+    # Another application holds init access: xlOpenPort grants nothing.
+    api = FakeXlApi()
+    api.grant = 0
     bus = make(api)
     with pytest.raises(BusError, match="in use"):
         bus.open(MASTER)
     assert bus.state is BusState.CLOSED
     assert api.port is None
     assert not api.driver_open
+
+
+def test_on_bus_flag_is_only_a_hint() -> None:
+    # isOnBus may still be set from an earlier session; the grant decides, not the flag.
+    api = FakeXlApi([_with(default_vn1611_channel(), on_bus=True)])
+    infos = channel_infos(api)
+    assert infos[0].active
+    assert not infos[0].in_use
+    bus = make(api)
+    bus.open(MASTER)
+    bus.start()
+    bus.close()
+    assert api.port is None
+
+
+def test_connect_disconnect_many_times_releases_everything() -> None:
+    api = FakeXlApi()
+    for _ in range(5):
+        bus = make(api)
+        bus.open(MASTER)
+        bus.start()
+        bus.send_header(0x10)
+        bus.close()
+        assert api.port is None
+        assert not api.activated
+        assert api.driver_refs == 0
+
+
+def test_close_releases_port_even_when_deactivate_fails() -> None:
+    api = FakeXlApi()
+    bus = make(api)
+    bus.open(MASTER)
+    bus.start()
+    api.fail_on["deactivate_channel"] = 118
+    with pytest.raises(BusError):
+        bus.close()
+    assert bus.state is BusState.CLOSED
+    assert api.port is None
+    assert api.driver_refs == 0
+    api.fail_on.clear()
+    bus.open(MASTER)  # the channel can be claimed again
+    bus.close()
+
+
+def test_open_buses_are_closed_at_exit() -> None:
+    from lin_hw.vector.bus import close_all_buses
+
+    api = FakeXlApi()
+    bus = make(api)
+    bus.open(MASTER)
+    bus.start()
+    close_all_buses()
+    assert bus.state is BusState.CLOSED
+    assert api.port is None
+    assert api.driver_refs == 0
 
 
 def _with(channel: xl.XlChannelInfo, **changes: object) -> xl.XlChannelInfo:

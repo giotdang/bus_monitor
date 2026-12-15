@@ -82,7 +82,7 @@ def test_schedule_runs_for_a_while_and_trace_fills(demo_model: LdfModel) -> None
     first = {e.frame_id: e.direction for e in list(session.trace)[:6]}
     assert first[0x10] is Direction.TX
     assert first[0x20] is Direction.RX
-    assert session.bus.state is BusState.OPEN  # channel released, bus still configured
+    assert session.bus.state is BusState.CLOSED  # stop releases the channel completely
 
 
 def test_context_manager_closes_everything(demo_model: LdfModel) -> None:
@@ -185,3 +185,43 @@ def test_drain_caps_batch_size(demo_model: LdfModel) -> None:
         sizes.append(len(batch))
     assert sizes == [8, 8, 8, 6]
     assert len(session.trace) == 30
+
+
+def test_stop_releases_the_vector_channel_and_start_reclaims_it(demo_model: LdfModel) -> None:
+    from lin_hw.vector import VectorXlBus
+    from lin_hw.vector.fake import FakeXlApi
+
+    api = FakeXlApi()
+    session = Session(
+        VectorXlBus(api, ldf=demo_model), BusConfig("VN1611", Role.MASTER), demo_model
+    )
+    session.responder.set_raw(0x20, b"\x01\x02")
+    for _ in range(3):
+        session.start()
+        assert api.port is not None
+        assert api.activated
+        session.stop()
+        assert api.port is None
+        assert not api.activated
+        assert api.driver_refs == 0
+    session.close()
+
+
+def test_failing_deactivate_still_releases_the_channel(demo_model: LdfModel) -> None:
+    from lin_hw.vector import VectorXlBus
+    from lin_hw.vector.fake import FakeXlApi
+
+    api = FakeXlApi()
+    session = Session(
+        VectorXlBus(api, ldf=demo_model), BusConfig("VN1611", Role.MASTER), demo_model
+    )
+    session.start()
+    api.fail_on["deactivate_channel"] = 118
+    with pytest.raises(Exception, match="deactivate"):
+        session.stop()
+    assert api.port is None
+    assert api.driver_refs == 0
+    api.fail_on.clear()
+    session.start()  # reconnect works in the same process
+    session.close()
+    assert api.port is None

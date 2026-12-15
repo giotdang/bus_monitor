@@ -7,6 +7,7 @@ from pathlib import Path
 
 from lin_app.registry import create_bus_for
 from lin_app.session import Session
+from lin_app.settings import ConnectSettings
 from lin_core.bus import ChannelInfo
 from lin_core.ldf.loader import load_ldf
 from lin_core.ldf.model import LdfModel
@@ -52,3 +53,15 @@ def open_session(request: ConnectionRequest) -> Session:
     except ValueError as exc:
         raise ConnectionSetupError(str(exc)) from exc
     return Session(create_bus_for(request.channel, ldf), config, ldf)
+
+
+def settings_from_request(request: ConnectionRequest) -> ConnectSettings:
+    """What to remember of a request, so the Connect dialog opens with it next time."""
+    return ConnectSettings(
+        backend=request.channel.backend,
+        channel_id=request.channel.channel_id,
+        role=request.role,
+        baudrate=request.baudrate,
+        version=request.version,
+        ldf_path=str(request.ldf_path) if request.ldf_path is not None else "",
+    )
