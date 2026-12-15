@@ -4,9 +4,17 @@ import time
 
 import pytest
 
+from bm_core.network import BusKind
 from bm_core.stats import MIN_SPAN_US, Stats
 from bm_core.trace_store import ROW_BYTES, TraceFilter, TraceStore
-from bm_core.types import ChecksumModel, Direction, EventKind, LinEvent
+from bm_core.types import (
+    CanEvent,
+    CanEventKind,
+    ChecksumModel,
+    Direction,
+    EventKind,
+    LinEvent,
+)
 
 
 def frame(t: int, fid: int = 0x10, data: bytes = b"\x01\x02", **kw: object) -> LinEvent:
@@ -47,9 +55,9 @@ def test_roundtrip_of_every_field() -> None:
     assert store[0].frame_id == 0x3F
 
 
-def test_row_is_22_bytes_and_buffer_preallocated() -> None:
-    assert ROW_BYTES == 22
-    assert len(TraceStore(1000)._buf) == 22_000
+def test_buffer_preallocated() -> None:
+    assert len(TraceStore(1000)._buf) == ROW_BYTES * 1000
+    assert len(TraceStore(1000)._buf) == 32_000
 
 
 def test_ring_drops_oldest() -> None:
@@ -135,7 +143,7 @@ def test_filter_matches() -> None:
 
 def test_view_updates_incrementally_and_follows_the_ring() -> None:
     store = TraceStore(10)
-    view = store.view(lambda row: row[2] == 0x10)
+    view = store.view(lambda row: row.frame_id == 0x10)
     assert len(view) == 0
     store.extend(frame(t, 0x10 if t % 2 == 0 else 0x20) for t in range(6))
     assert view.refresh() == 3
@@ -239,3 +247,107 @@ def test_clear_gives_the_buffer_back() -> None:
     assert store._buf is not old_buffer
     store.append(LinEvent(t_us=99, kind=EventKind.NO_RESPONSE, frame_id=2))
     assert store[0].frame_id == 2
+
+
+# ------------------------------------------------ phase 1, task 1.4: networks and CAN
+
+
+def test_row_is_32_bytes() -> None:
+    assert ROW_BYTES == 32
+
+
+def test_roundtrip_lin_and_can() -> None:
+    store = TraceStore(16)
+    lin = LinEvent(
+        5,
+        EventKind.FRAME,
+        0x21,
+        b"\x01\x02",
+        checksum=0x5A,
+        checksum_model=ChecksumModel.ENHANCED,
+        direction=Direction.TX,
+        network=1,
+    )
+    can = CanEvent(
+        9,
+        CanEventKind.FRAME,
+        can_id=0x18DAF110,
+        extended=True,
+        fd=True,
+        brs=True,
+        esi=True,
+        data=bytes(range(64)),
+        network=2,
+    )
+    remote = CanEvent(11, CanEventKind.FRAME, can_id=0x7FF, remote=True, network=2)
+    err = CanEvent(12, CanEventKind.BUS_OFF, network=3)
+    store.extend([lin, can, remote, err])
+    assert [store[i] for i in range(4)] == [lin, can, remote, err]
+    row = store.row(1)
+    assert (row.network, row.bus, row.frame_id, row.extended, row.fd) == (
+        2,
+        BusKind.CAN,
+        0x18DAF110,
+        True,
+        True,
+    )
+    assert not row.payload_lost
+
+
+def test_lin_row_without_id_or_checksum() -> None:
+    store = TraceStore(4)
+    event = LinEvent(1, EventKind.WAKEUP, network=4)
+    store.append(event)
+    assert store[0] == event
+    assert store.row(0).frame_id is None
+
+
+def test_fd_payload_lost_when_pool_wraps() -> None:
+    store = TraceStore(8, fd_pool_bytes=128)
+    for i in range(3):
+        store.append(
+            CanEvent(i, CanEventKind.FRAME, can_id=i, fd=True, data=bytes(range(i, i + 64)))
+        )
+    assert store.row(0).payload_lost
+    assert store.row(0).data == bytes(range(8))  # the 8 bytes kept in the row
+    assert not store.row(2).payload_lost
+    assert store.row(2).data == bytes(range(2, 66))
+
+
+def test_clear_resets_fd_pool() -> None:
+    store = TraceStore(8, fd_pool_bytes=128)
+    store.append(CanEvent(0, CanEventKind.FRAME, fd=True, data=bytes(64)))
+    store.clear()
+    store.append(CanEvent(1, CanEventKind.FRAME, fd=True, data=bytes(range(64))))
+    assert store[0].data == bytes(range(64))
+
+
+def test_filter_by_network() -> None:
+    store = TraceStore(8)
+    store.extend(LinEvent(i, EventKind.FRAME, 1, network=1 + i % 2) for i in range(6))
+    view = store.view(TraceFilter(networks=frozenset({2})))
+    assert [e.t_us for e in view] == [1, 3, 5]
+
+
+def test_filter_errors_only_includes_can_errors() -> None:
+    store = TraceStore(8)
+    store.extend(
+        [
+            CanEvent(0, CanEventKind.FRAME),
+            CanEvent(1, CanEventKind.ERROR_FRAME),
+            LinEvent(2, EventKind.CHECKSUM_ERROR, 1),
+        ]
+    )
+    view = store.view(TraceFilter(errors_only=True))
+    assert [e.t_us for e in view] == [1, 2]
+
+
+def test_view_with_network_filter_survives_wrap() -> None:
+    store = TraceStore(4)
+    view = store.view(TraceFilter(networks=frozenset({2})))
+    for i in range(10):
+        store.append(LinEvent(i, EventKind.FRAME, 1, network=1 + i % 2))
+        view.refresh()
+    assert len(view) == 2
+    assert all(view[i].network == 2 for i in range(len(view)))
+    assert [view[i].t_us for i in range(2)] == [7, 9]

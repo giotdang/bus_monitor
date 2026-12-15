@@ -28,7 +28,7 @@ from bm_app.trace_presenter import (
 from bm_core.codec import DecodedSignal
 from bm_core.ldf.model import LdfModel
 from bm_core.trace_store import TraceStore, TraceView
-from bm_core.types import LinEvent
+from bm_core.types import BusEvent
 
 HTML_ROLE = Qt.ItemDataRole.UserRole + 1
 _ERROR_BG = QBrush(QColor("#ffd9d9"))
@@ -251,7 +251,7 @@ class ScrollModel(_TreeModel):
     def _expand_column(self) -> int:
         return 3
 
-    def event_at(self, row: int) -> LinEvent:
+    def event_at(self, row: int) -> BusEvent:
         return self._view[row]
 
 
