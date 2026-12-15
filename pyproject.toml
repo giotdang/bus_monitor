@@ -3,9 +3,9 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "lin-monitor"
+name = "bus-monitor"
 version = "0.1.0"
-description = "LIN bus monitor and simulator for Vector hardware (VN1611), CANoe-like for LIN"
+description = "CAN and LIN bus monitor and simulator for Vector hardware (VN1610, VN1611), CANoe-like"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -27,10 +27,10 @@ dev = [
 ]
 
 [project.scripts]
-lin-monitor = "lin_gui.main:main"
+bus-monitor = "bm_gui.main:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/lin_core", "src/lin_hw", "src/lin_app", "src/lin_gui"]
+packages = ["src/bm_core", "src/bm_hw", "src/bm_app", "src/bm_gui"]
 
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
@@ -42,6 +42,7 @@ markers = [
 
 # ---------------------------------------------------------------- ruff
 [tool.ruff]
+extend-exclude = ["docs"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
@@ -53,13 +54,13 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PT"]
 [tool.mypy]
 python_version = "3.12"
 mypy_path = "src"
-packages = ["lin_core", "lin_hw", "lin_app", "lin_gui"]
+packages = ["bm_core", "bm_hw", "bm_app", "bm_gui"]
 warn_unused_configs = true
 warn_unused_ignores = true
 check_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = ["lin_core", "lin_core.*"]
+module = ["bm_core", "bm_core.*"]
 strict = true
 
 [[tool.mypy.overrides]]
@@ -68,22 +69,22 @@ ignore_missing_imports = true
 
 # ---------------------------------------------------------------- import-linter
 [tool.importlinter]
-root_packages = ["lin_core", "lin_hw", "lin_app", "lin_gui"]
+root_packages = ["bm_core", "bm_hw", "bm_app", "bm_gui"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Layers: gui -> app -> hw -> core"
 type = "layers"
-layers = ["lin_gui", "lin_app", "lin_hw", "lin_core"]
+layers = ["bm_gui", "bm_app", "bm_hw", "bm_core"]
 
 [[tool.importlinter.contracts]]
-name = "lin_core stays pure (no Qt, no ctypes)"
+name = "bm_core stays pure (no Qt, no ctypes)"
 type = "forbidden"
-source_modules = ["lin_core"]
+source_modules = ["bm_core"]
 forbidden_modules = ["PySide6", "ctypes"]
 
 [[tool.importlinter.contracts]]
-name = "lin_app does not depend on Qt"
+name = "bm_app does not depend on Qt"
 type = "forbidden"
-source_modules = ["lin_app"]
+source_modules = ["bm_app"]
 forbidden_modules = ["PySide6"]

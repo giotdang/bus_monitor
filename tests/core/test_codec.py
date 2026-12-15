@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from lin_core.codec import (
+from bm_core.codec import (
     DecodedSignal,
     decode,
     encode,
@@ -17,7 +17,7 @@ from lin_core.codec import (
     raw_to_value,
     value_to_raw,
 )
-from lin_core.ldf import FrameDef, LdfModel, SignalDef, SignalPlacement, load_ldf
+from bm_core.ldf import FrameDef, LdfModel, SignalDef, SignalPlacement, load_ldf
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 

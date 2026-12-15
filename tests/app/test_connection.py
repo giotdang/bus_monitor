@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from lin_app.connection import ConnectionRequest, ConnectionSetupError, open_session
-from lin_core.bus import ChannelInfo
-from lin_core.types import Role
+from bm_app.connection import ConnectionRequest, ConnectionSetupError, open_session
+from bm_core.bus import ChannelInfo
+from bm_core.types import Role
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")

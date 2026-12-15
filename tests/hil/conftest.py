@@ -8,8 +8,8 @@ import sys
 
 import pytest
 
-from lin_core.bus import ChannelInfo
-from lin_hw.vector import channel_infos, load_xlapi
+from bm_core.bus import ChannelInfo
+from bm_hw.vector import channel_infos, load_xlapi
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

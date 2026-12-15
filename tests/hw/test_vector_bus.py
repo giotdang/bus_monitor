@@ -7,12 +7,12 @@ import time
 
 import pytest
 
-from lin_app.registry import available_backends, create_bus, scan_channels
-from lin_app.session import Session, SessionState
-from lin_core.bus import BusError, BusState, LinBus
-from lin_core.ldf import LdfModel
-from lin_core.scheduler import periodic_table
-from lin_core.types import (
+from bm_app.registry import available_backends, create_bus, scan_channels
+from bm_app.session import Session, SessionState
+from bm_core.bus import BusError, BusState, LinBus
+from bm_core.ldf import LdfModel
+from bm_core.scheduler import periodic_table
+from bm_core.types import (
     BusConfig,
     ChecksumModel,
     Direction,
@@ -22,9 +22,9 @@ from lin_core.types import (
     LinVersion,
     Role,
 )
-from lin_hw.vector import VectorXlBus, XlNotAvailableError, channel_infos, load_xlapi
-from lin_hw.vector import xlapi as xl
-from lin_hw.vector.fake import FakeXlApi, default_vn1611_channel
+from bm_hw.vector import VectorXlBus, XlNotAvailableError, channel_infos, load_xlapi
+from bm_hw.vector import xlapi as xl
+from bm_hw.vector.fake import FakeXlApi, default_vn1611_channel
 
 MASTER = BusConfig("VN1611", Role.MASTER, 19200, LinVersion.V2_2)
 SLAVE = BusConfig("VN1611", Role.SLAVE, 19200, LinVersion.V2_2)
@@ -188,7 +188,7 @@ def test_close_releases_port_even_when_deactivate_fails() -> None:
 
 
 def test_open_buses_are_closed_at_exit() -> None:
-    from lin_hw.vector.bus import close_all_buses
+    from bm_hw.vector.bus import close_all_buses
 
     api = FakeXlApi()
     bus = make(api)

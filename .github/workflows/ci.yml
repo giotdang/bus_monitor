@@ -47,4 +47,4 @@ jobs:
       - name: Tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: uv run --no-sync pytest --cov=lin_core --cov=lin_hw --cov=lin_app --cov=lin_gui --cov-report=term-missing -m "not hil"
+        run: uv run --no-sync pytest --cov=bm_core --cov=bm_hw --cov=bm_app --cov=bm_gui --cov-report=term-missing -m "not hil"

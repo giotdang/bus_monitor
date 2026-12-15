@@ -10,10 +10,10 @@ from __future__ import annotations
 import sys
 import time
 
-from lin_app.registry import create_bus_for, scan_channels
-from lin_core.clock import MonotonicClock
-from lin_core.scheduler import Scheduler, periodic_table
-from lin_core.types import BusConfig, LinVersion, Role
+from bm_app.registry import create_bus_for, scan_channels
+from bm_core.clock import MonotonicClock
+from bm_core.scheduler import Scheduler, periodic_table
+from bm_core.types import BusConfig, LinVersion, Role
 
 
 def main() -> int:

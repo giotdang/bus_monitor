@@ -5,11 +5,11 @@ from collections.abc import Sequence
 
 import pytest
 
-from lin_app.dispatcher import EventDispatcher
-from lin_core.bus import LinBus
-from lin_core.ldf import LdfModel
-from lin_core.types import BusConfig, EventKind, LinEvent, Role
-from lin_hw.simulated import SimulatedBus
+from bm_app.dispatcher import EventDispatcher
+from bm_core.bus import LinBus
+from bm_core.ldf import LdfModel
+from bm_core.types import BusConfig, EventKind, LinEvent, Role
+from bm_hw.simulated import SimulatedBus
 
 
 class ListLog:

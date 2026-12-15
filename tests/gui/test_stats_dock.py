@@ -4,11 +4,11 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from lin_app.connection import ConnectionRequest, open_session
-from lin_core.bus import ChannelInfo
-from lin_core.types import ChecksumModel, Direction, EventKind, LinEvent, LinVersion, Role
-from lin_gui.main_window import MainWindow
-from lin_gui.stats_dock import StatsDock
+from bm_app.connection import ConnectionRequest, open_session
+from bm_core.bus import ChannelInfo
+from bm_core.types import ChecksumModel, Direction, EventKind, LinEvent, LinVersion, Role
+from bm_gui.main_window import MainWindow
+from bm_gui.stats_dock import StatsDock
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")

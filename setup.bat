@@ -1,6 +1,6 @@
 @echo off
 rem ============================================================================
-rem  LIN Monitor - offline setup
+rem  Bus Monitor - offline setup
 rem
 rem  Creates the virtual environment (.venv) and installs every dependency from
 rem  the wheel files in the "packages" folder. No internet access is needed.
@@ -32,7 +32,7 @@ goto :parse
 :parsed
 
 echo.
-echo === LIN Monitor setup ===
+echo === Bus Monitor setup ===
 
 rem ---- 1. Python 3.12 -------------------------------------------------------
 set "PY="
@@ -89,7 +89,7 @@ if errorlevel 1 (
     goto :fail
 )
 
-echo [4/4] Installing LIN Monitor itself (editable)
+echo [4/4] Installing Bus Monitor itself (editable)
 "%VPY%" -m pip install --no-index --find-links "%PKG%" --no-deps -e .
 if errorlevel 1 (
     echo [ERROR] Installing the project failed. packages\ must also contain the build tools
@@ -98,7 +98,7 @@ if errorlevel 1 (
 )
 
 rem ---- check ---------------------------------------------------------------
-"%VPY%" -c "import PySide6, ldfparser, lin_core, lin_hw, lin_app, lin_gui; print('Imports OK')"
+"%VPY%" -c "import PySide6, ldfparser, bm_core, bm_hw, bm_app, bm_gui; print('Imports OK')"
 if errorlevel 1 (
     echo [ERROR] The installation finished but the imports failed.
     goto :fail
@@ -106,7 +106,7 @@ if errorlevel 1 (
 
 echo.
 echo Setup finished. Start the program with run.bat
-echo   or:  "%VENV%\Scripts\lin-monitor.exe"
+echo   or:  "%VENV%\Scripts\bus-monitor.exe"
 if "%NOPAUSE%"=="0" pause
 endlocal & exit /b 0
 

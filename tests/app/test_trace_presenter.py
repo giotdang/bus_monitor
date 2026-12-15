@@ -1,15 +1,15 @@
 """Task 2.4: what the Trace window shows (Qt-free part)."""
 
-from lin_app.trace_presenter import (
+from bm_app.trace_presenter import (
     FixedTable,
     describe_row,
     format_cycle,
     id_matcher,
     row_matcher,
 )
-from lin_core.ldf import LdfModel
-from lin_core.trace_store import TraceStore
-from lin_core.types import ChecksumModel, Direction, EventKind, LinEvent
+from bm_core.ldf import LdfModel
+from bm_core.trace_store import TraceStore
+from bm_core.types import ChecksumModel, Direction, EventKind, LinEvent
 
 
 def frame_event(demo: LdfModel, name: str, t_us: int, data: bytes | None = None) -> LinEvent:

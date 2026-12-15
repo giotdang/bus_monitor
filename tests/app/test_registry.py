@@ -2,16 +2,16 @@
 
 import pytest
 
-from lin_app.registry import (
+from bm_app.registry import (
     available_backends,
     create_bus,
     create_bus_for,
     register_backend,
     scan_channels,
 )
-from lin_core.bus import ChannelInfo
-from lin_core.ldf import LdfModel
-from lin_hw.simulated import SimulatedBus
+from bm_core.bus import ChannelInfo
+from bm_core.ldf import LdfModel
+from bm_hw.simulated import SimulatedBus
 
 
 def test_simulated_is_registered(demo_model: LdfModel) -> None:

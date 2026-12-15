@@ -1,8 +1,8 @@
 """Task 2.7: latest signal values."""
 
-from lin_app.signal_monitor import SignalMonitor
-from lin_core.ldf import LdfModel
-from lin_core.types import ChecksumModel, Direction, EventKind, LinEvent
+from bm_app.signal_monitor import SignalMonitor
+from bm_core.ldf import LdfModel
+from bm_core.types import ChecksumModel, Direction, EventKind, LinEvent
 
 
 def frame(ldf: LdfModel, name: str, t_us: int, data: bytes) -> LinEvent:

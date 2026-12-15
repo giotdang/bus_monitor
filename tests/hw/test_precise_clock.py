@@ -3,7 +3,7 @@
 import statistics
 import time
 
-from lin_hw.precise_clock import PreciseClock, boost_current_thread
+from bm_hw.precise_clock import PreciseClock, boost_current_thread
 
 
 def test_precise_clock_hits_deadlines() -> None:

@@ -5,12 +5,12 @@ from collections.abc import Callable, Sequence
 
 import pytest
 
-from lin_app.registry import create_bus
-from lin_app.session import Session, SessionState
-from lin_core.bus import BusError, BusState
-from lin_core.ldf import LdfModel
-from lin_core.types import BusConfig, Direction, EventKind, LinEvent, Role
-from lin_hw.simulated import SimulatedBus
+from bm_app.registry import create_bus
+from bm_app.session import Session, SessionState
+from bm_core.bus import BusError, BusState
+from bm_core.ldf import LdfModel
+from bm_core.types import BusConfig, Direction, EventKind, LinEvent, Role
+from bm_hw.simulated import SimulatedBus
 
 
 class ListLog:
@@ -188,8 +188,8 @@ def test_drain_caps_batch_size(demo_model: LdfModel) -> None:
 
 
 def test_stop_keeps_the_channel_and_close_releases_it(demo_model: LdfModel) -> None:
-    from lin_hw.vector import VectorXlBus
-    from lin_hw.vector.fake import FakeXlApi
+    from bm_hw.vector import VectorXlBus
+    from bm_hw.vector.fake import FakeXlApi
 
     api = FakeXlApi()
     for _ in range(3):  # connect / disconnect several times in one process
@@ -209,8 +209,8 @@ def test_stop_keeps_the_channel_and_close_releases_it(demo_model: LdfModel) -> N
 
 
 def test_failing_deactivate_still_releases_the_channel_on_close(demo_model: LdfModel) -> None:
-    from lin_hw.vector import VectorXlBus
-    from lin_hw.vector.fake import FakeXlApi
+    from bm_hw.vector import VectorXlBus
+    from bm_hw.vector.fake import FakeXlApi
 
     api = FakeXlApi()
     session = Session(
