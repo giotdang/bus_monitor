@@ -5,8 +5,10 @@ Qt-free on purpose: the GUI calls ``start`` / ``stop`` from its thread and
 test or a script.
 
 Start order: open bus, push the response table, activate the channel, start
-reading. Stop order: scheduler, channel (deactivate, so another tool can use
-it), then the dispatcher collects what is left, and the log is closed.
+reading. Stop order: scheduler, channel (deactivate), then the dispatcher
+collects what is left and the log is closed. Stop keeps the port open, so this
+app still owns the channel and Start works again right away. Close (Disconnect)
+releases the hardware completely: port and driver.
 """
 
 from __future__ import annotations
@@ -110,26 +112,38 @@ class Session:
             self._state = SessionState.RUNNING
 
     def stop(self) -> None:
-        """Stop everything and release the channel. Safe to call in any state."""
+        """Stop monitoring; the channel stays claimed. Safe to call in any state.
+
+        Every step runs even if an earlier one fails; the first error is raised.
+        """
         with self._lock:
             self._cleanup()
             if self._state is not SessionState.ERROR:
                 self._state = SessionState.IDLE
 
     def close(self) -> None:
-        """Stop, then close the bus."""
-        self.stop()
+        """Stop and release the channel completely (Disconnect).
+
+        The bus is closed even when stopping fails, so the port is never leaked.
+        """
         with self._lock:
-            self.bus.close()
-            self._state = SessionState.IDLE
+            try:
+                self.stop()
+            finally:
+                try:
+                    self.bus.close()
+                finally:
+                    self._state = SessionState.IDLE
 
     def _cleanup(self) -> None:
-        self.scheduler.stop()
         try:
-            self.bus.stop()
+            self.scheduler.stop()
         finally:
-            self.dispatcher.stop()
-            self.dispatcher.set_log(None)
+            try:
+                self.bus.stop()
+            finally:
+                self.dispatcher.stop()  # reads what the bus still holds
+                self.dispatcher.set_log(None)
 
     # ------------------------------------------------------------ GUI side
 

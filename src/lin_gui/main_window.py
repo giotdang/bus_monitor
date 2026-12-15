@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QDockWidget, QLabel, QMainWindow, QMessageBox, QWidget
 
-from lin_app.connection import ConnectionSetupError, open_session
+from lin_app.connection import ConnectionSetupError, open_session, settings_from_request
 from lin_app.session import Session, SessionState
+from lin_app.settings import load_connect_settings, save_connect_settings
+from lin_core.bus import ChannelInfo
 from lin_core.types import LinEvent, Role
 from lin_gui.connect_dialog import ConnectDialog
 from lin_gui.responder_dock import ResponderDock
@@ -29,15 +33,23 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("LIN Monitor")
         self.resize(1280, 800)
         self._session: Session | None = None
+        self._channel: ChannelInfo | None = None
 
         self.connect_action = QAction("Connect…", self)
+        self.disconnect_action = QAction("Disconnect", self)
         self.start_action = QAction("Start", self)
         self.stop_action = QAction("Stop", self)
         toolbar = self.addToolBar("Main")
         toolbar.setMovable(False)
-        for action in (self.connect_action, self.start_action, self.stop_action):
+        for action in (
+            self.connect_action,
+            self.disconnect_action,
+            self.start_action,
+            self.stop_action,
+        ):
             toolbar.addAction(action)
         self.connect_action.triggered.connect(self.show_connect_dialog)
+        self.disconnect_action.triggered.connect(self.disconnect)
         self.start_action.triggered.connect(self.start_measurement)
         self.stop_action.triggered.connect(self.stop_measurement)
 
@@ -91,23 +103,43 @@ class MainWindow(QMainWindow):
     def session(self) -> Session | None:
         return self._session
 
-    def set_session(self, session: Session | None) -> None:
-        if self._session is not None:
+    def set_session(self, session: Session | None, channel: ChannelInfo | None = None) -> None:
+        """Replace the current session; the old one is closed and its channel released.
+
+        The switch happens even if closing the old session fails (the error is shown),
+        so the window never keeps a half-closed session.
+        """
+        old, self._session = self._session, None
+        self._channel = None
+        if old is not None:
             self._timer.stop()
-            self._session.close()
+            try:
+                old.close()
+            except Exception as exc:  # the hardware is released anyway, tell the user
+                if session is not None or self.isVisible():
+                    QMessageBox.warning(self, "Disconnect", f"Error while releasing: {exc}")
         self._session = session
+        self._channel = channel if session is not None else None
         self.session_changed.emit(session)
         self._update_state()
 
+    def disconnect(self) -> None:  # type: ignore[override]
+        """Stop and release the channel completely; Connect can be used again right away."""
+        if self._session is not None:
+            self.drain()
+        self.set_session(None)
+
     def show_connect_dialog(self) -> None:
-        dialog = ConnectDialog(self)
+        dialog = ConnectDialog(self, settings=load_connect_settings(), connected=self._channel)
         if dialog.exec() != ConnectDialog.DialogCode.Accepted:
             return
         request = dialog.request()
         if request is None:
             return
+        save_connect_settings(settings_from_request(request))
+        self.set_session(None)  # release the current channel before claiming one
         try:
-            self.set_session(open_session(request))
+            self.set_session(open_session(request), request.channel)
         except ConnectionSetupError as exc:
             QMessageBox.warning(self, "Connect", str(exc))
 
@@ -127,18 +159,26 @@ class MainWindow(QMainWindow):
             return
         self._timer.stop()
         self.drain()  # pick up what is left
-        self._session.stop()
+        try:
+            self._session.stop()  # the channel stays claimed until Disconnect
+        except Exception as exc:
+            QMessageBox.warning(self, "Stop", str(exc))
         self.drain()
         self._update_state()
 
     def drain(self) -> list[LinEvent]:
         if self._session is None:
             return []
+        failed = self._session.state is SessionState.ERROR and self._timer.isActive()
+        if failed:
+            self._timer.stop()
+            # stop the broken run (error is in last_error); Disconnect releases the channel
+            with contextlib.suppress(Exception):
+                self._session.stop()
         events = self._session.drain()
         if events:
             self.events_drained.emit(events)
-        if self._session.state is SessionState.ERROR:
-            self._timer.stop()
+        if failed:
             self._update_state()
         return events
 
@@ -150,6 +190,7 @@ class MainWindow(QMainWindow):
         self.start_action.setEnabled(session is not None and not running)
         self.stop_action.setEnabled(running)
         self.connect_action.setEnabled(not running)
+        self.disconnect_action.setEnabled(session is not None)
         if session is None:
             self._status.setText("Not connected")
             return

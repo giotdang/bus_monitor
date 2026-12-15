@@ -34,7 +34,10 @@ class FakeXlApi:
         self._channels = channels if channels is not None else [default_vn1611_channel()]
         self.calls: list[tuple[object, ...]] = []
         self.driver_open = False
+        self.driver_refs = 0  # xlOpenDriver / xlCloseDriver are reference counted
         self.port: int | None = None
+        #: init access xlOpenPort grants; None = all asked for, 0 = another app has it
+        self.grant: int | None = None
         self.activated = False
         self.mode = 0
         self.baudrate = 0
@@ -71,10 +74,12 @@ class FakeXlApi:
     def open_driver(self) -> None:
         self._record("open_driver")
         self.driver_open = True
+        self.driver_refs += 1
 
     def close_driver(self) -> None:
         self._record("close_driver")
-        self.driver_open = False
+        self.driver_refs = max(0, self.driver_refs - 1)
+        self.driver_open = self.driver_refs > 0
 
     def channels(self) -> list[XlChannelInfo]:
         self._record("channels")
@@ -85,11 +90,12 @@ class FakeXlApi:
         if self.port is not None:
             raise XlError(112, "xlOpenPort", "invalid access")
         self.port = 1
-        return 1, access_mask
+        return 1, access_mask if self.grant is None else self.grant
 
     def close_port(self, port: int) -> None:
         self._record("close_port", port)
         self.port = None
+        self.activated = False  # closing a port takes its channels off the bus
 
     def lin_set_channel_params(
         self, port: int, mask: int, mode: int, baudrate: int, version: int

@@ -8,7 +8,12 @@ Differences from the XL API that this class hides:
   there is no LDF.
 - A response is registered with ``xlLinSetSlave``; ``enable_response`` switches it with
   ``xlLinSwitchSlave``. The ids the app answers should be registered before ``start``.
-- One application per LIN channel: opening a channel CANoe already uses fails.
+- One application per LIN channel: opening a channel CANoe already uses fails. Whether
+  the channel is free is decided by the init access ``xlOpenPort`` grants, not by the
+  ``isOnBus`` flag of the driver config (that flag is only shown as a hint).
+- Every opened bus is closed at interpreter exit (``atexit``), so the port and driver
+  are released even when the GUI does not shut down cleanly. A process that is killed
+  hard is cleaned up by the Vector driver itself.
 
 Behaviour that could not be checked without a device is listed in ``docs`` of the
 hardware test plan; the code keeps those spots small and isolated.
@@ -16,8 +21,11 @@ hardware test plan; the code keeps those spots small and isolated.
 
 from __future__ import annotations
 
+import atexit
+import contextlib
 import threading
 import time
+import weakref
 from collections.abc import Callable
 
 from lin_core.bus import BusCapabilities, BusError, ChannelInfo, LinBus
@@ -53,6 +61,20 @@ _CHECKSUM_FLAG = {
 }
 
 
+#: buses holding a port right now; closed at exit so the channel is never left claimed
+_OPEN_BUSES: weakref.WeakSet[VectorXlBus] = weakref.WeakSet()
+
+
+def close_all_buses() -> None:
+    """Release every Vector port this process still holds (registered with atexit)."""
+    for bus in list(_OPEN_BUSES):
+        with contextlib.suppress(Exception):
+            bus.close()
+
+
+atexit.register(close_all_buses)
+
+
 def channel_infos(api: XlApi) -> list[ChannelInfo]:
     """LIN channels the driver knows, as the Connect dialog lists them."""
     result: list[ChannelInfo] = []
@@ -73,7 +95,7 @@ def _to_channel_info(ch: XlChannelInfo) -> ChannelInfo:
         channel_id=ch.channel_id,
         device=device,
         roles=(Role.MASTER, Role.SLAVE),
-        in_use=ch.on_bus,
+        active=ch.on_bus,
         capabilities=BusCapabilities(can_send_header=True, can_respond=True, is_live=True),
     )
 
@@ -98,6 +120,7 @@ class VectorXlBus(LinBus):
         self._mask = 0
         self._notify = 0
         self._driver_open = False
+        self._activated = False
         self._start_ns = 0
         self._lock = threading.RLock()
 
@@ -148,16 +171,15 @@ class VectorXlBus(LinBus):
         try:
             api.open_driver()
             self._driver_open = True
+            _OPEN_BUSES.add(self)
             channel = self._pick_channel()
-            if channel.on_bus:
-                raise BusError(
-                    f"Vector: {channel.name} is in use by another application (close CANoe or "
-                    "other tools that use this LIN channel)"
-                )
             self._mask = channel.mask
             self._port, granted = api.open_port(APP_NAME, self._mask, RX_QUEUE_SIZE)
             if not granted & self._mask:
-                raise BusError("Vector: no init access to the channel (another application has it)")
+                raise BusError(
+                    f"Vector: {channel.name} is in use by another application (close CANoe "
+                    "or other tools that use this LIN channel, then connect again)"
+                )
             api.lin_set_channel_params(
                 self._port,
                 self._mask,
@@ -180,9 +202,18 @@ class VectorXlBus(LinBus):
             self._config = None  # LinBus.open stores it once this hook returns
 
     def _release(self) -> None:
+        """Deactivate, close the port and the driver; every step runs even if one fails."""
+        _OPEN_BUSES.discard(self)
         api = self._api
         if api is None:
             return
+        try:
+            if self._activated and self._port != xl.XL_INVALID_PORTHANDLE:
+                api.deactivate_channel(self._port, self._mask)
+        except XlError:
+            pass
+        finally:
+            self._activated = False
         try:
             if self._port != xl.XL_INVALID_PORTHANDLE:
                 api.close_port(self._port)
@@ -202,6 +233,7 @@ class VectorXlBus(LinBus):
         try:
             self.api.flush_receive_queue(self._port)
             self.api.activate_channel(self._port, self._mask, reset_clock=True)
+            self._activated = True
         except XlError as exc:
             raise self._wrap(exc, "cannot activate the channel") from exc
         self._start_ns = time.perf_counter_ns()
@@ -209,6 +241,7 @@ class VectorXlBus(LinBus):
     def _do_stop(self) -> None:
         try:
             self.api.deactivate_channel(self._port, self._mask)
+            self._activated = False
         except XlError as exc:
             raise self._wrap(exc, "cannot deactivate the channel") from exc
 
