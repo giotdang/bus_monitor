@@ -1,6 +1,6 @@
 # Design: Bus monitor nhiều network (CAN + LIN)
 
-Ngày: 2026-12-15 · Trạng thái: chờ Chi duyệt · Phạm vi: thiết kế, chưa code
+Ngày: 2026-12-15 · Trạng thái: chờ Chi duyệt (đã qua review của người thực hiện) · Phạm vi: thiết kế, chưa code
 
 ## 1. Mục đích
 
@@ -162,7 +162,7 @@ class CanEvent:
 ```python
 def send(self, frame: CanTx) -> None           # một lần, không chặn
 def set_filters(self, filters) -> None          # tùy chọn, mặc định nhận hết
-capabilities: can_transmit (False khi listen_only, và khi không có init access nếu Q1 chọn b), fd
+capabilities: can_transmit (False khi listen_only), fd
 ```
 
 Gửi theo chu kỳ **không** dùng `send_periodic` của python-can. Thay vào đó có `CyclicSender` trong `bm_core/can`: một thread, deadline tuyệt đối giống `Scheduler` LIN, dùng lại `Clock`. Lý do: cách này chạy giống nhau trên mọi backend, test được bằng clock giả, và sửa data của một frame đang chạy chu kỳ không cần dừng nó.
@@ -196,7 +196,7 @@ class SignalDatabase(Protocol):
 **CAN trên Vector** (`bm_hw/vector/vector_can.py`) bọc `can.interfaces.vector.VectorBus`:
 - `app_name=None`, và `channel` là global channel index tra từ `channel_id` lúc mở. Như vậy không cần tạo app config trong Vector Hardware Config.
 - `fd`, `bitrate`, `data_bitrate` và `sjw/tseg` (nếu có) lấy từ `CanParams`.
-- **Init access.** Nếu driver không cấp init access, vì CANoe đang giữ channel, python-can vẫn mở được nhưng không đặt được bitrate, mà dùng bitrate app kia đã đặt. XL API vẫn cho nhận và gửi frame khi không có init access. Đề xuất: network vẫn chạy, Trace hiện cảnh báo *"Shared channel: bitrate is set by another application"*, việc gửi vẫn được phép. Đây là lợi thế so với LIN nên giữ lại (cần kiểm chứng trên phần cứng, HIL 3). Hành vi này chờ Chi xác nhận (mục 9, Q1).
+- **Init access.** Network CAN cũng phải có init access, giống LIN (Chi chọn ngày 2026-12-15). Sau khi mở `VectorBus`, lớp bọc kiểm tra `permission_mask`. Nếu driver không cấp quyền, ví dụ vì CANoe đang giữ channel, lớp bọc đóng bus ngay và báo lỗi *"<channel> is in use by another application (close CANoe or other tools that use this CAN channel, then connect again)"*. Network đó sang ERROR, các network khác vẫn chạy.
 - `listen_only=True` đặt chế độ silent của chip CAN: app không ACK và không gửi.
 - Một thread đọc riêng gọi `recv(timeout)` và chuyển `can.Message` thành `CanEvent`. Error frame chuyển thành `ERROR_FRAME`, thay đổi trạng thái chip chuyển thành `BUS_OFF` và các kind tương ứng.
 - `close()` gọi `shutdown()` của python-can, việc này deactivate channel, đóng port và đóng driver. Stop gọi deactivate nhưng giữ port, đúng quy tắc của Chi. Vì `VectorBus` không có hàm deactivate công khai, lớp bọc gọi `xldriver.xlDeactivateChannel` và `xlActivateChannel` qua handle của nó. Phần này nhỏ và cô lập, có test riêng trên phần cứng.
@@ -234,7 +234,6 @@ class NetworkRuntime:            # một network
     dispatcher: EventDispatcher
     stats: Stats                 # thống kê riêng của network
     state: NetworkState          # IDLE, CONNECTED, RUNNING, ERROR
-    shared: bool                 # channel CAN không có init access (Q1)
     last_error: Exception | None
     # chỉ LIN: scheduler, responder (code hiện có)
     # chỉ CAN: cyclic: CyclicSender
@@ -309,7 +308,7 @@ Dock có ô chọn network ở đầu (chỉ network CAN) và một bảng các 
 - Chọn một dòng có DBC thì mở bảng signal bên dưới. Sửa giá trị vật lý hoặc giá trị logic của signal sẽ cập nhật Data (encode bằng cantools), sửa Data sẽ cập nhật lại signal. Cách này giống bảng signal trong Responder LIN.
 - Các dòng gửi lưu vào file cấu hình theo từng network.
 - Gửi theo chu kỳ chỉ chạy khi Measurement đang RUNNING. Stop dừng mọi chu kỳ.
-- Network đang listen-only thì cả dock bị tắt và có dòng giải thích. Channel dùng chung với app khác thì theo Q1.
+- Network đang listen-only thì cả dock bị tắt và có dòng giải thích.
 - Frame app gửi đi hiện trong Trace với Dir = Tx, lấy từ tx-confirmation mà driver trả về. python-can Vector có `receive_own_messages=True`.
 
 Counter, CRC và E2E tự động không thuộc phạm vi đợt này.
@@ -376,7 +375,7 @@ Cần chạy lại `uv pip compile`, cập nhật `download_packages.bat` và ki
 - **HIL** (Chi chạy trên Windows):
   1. VN1610 CAN ch1 nối VN1611 CAN, gửi và nhận chéo;
   2. CAN và LIN trên cùng VN1611;
-  3. CANoe giữ channel CAN, app vẫn nghe được;
+  3. CANoe giữ channel CAN: network đó báo lỗi *in use*, các network khác vẫn chạy;
   4. rút một thiết bị khi đang chạy;
   5. đo tải theo 5.7;
   6. kiểm chứng đếm tham chiếu của `xlOpenDriver` khi python-can và wrapper LIN cùng chạy.
@@ -402,6 +401,6 @@ Ghi chú: monitor LIN qua VN1611 đã chạy được trên phần cứng của 
 - Kích thước mặc định của ring payload FD.
 - Tên hiển thị channel, ví dụ `VN1610 (S/N 12345) CAN 1`.
 
-## 9. Câu hỏi mở
+## 9. Câu hỏi đã chốt
 
-- **Q1.** Khi CANoe (hoặc app khác) đang giữ một channel CAN, app nên: (a) dùng chung channel, nhận và gửi được, có cảnh báo (đề xuất); (b) dùng chung nhưng chỉ nghe, tắt gửi; hay (c) báo lỗi và không mở network đó, giống LIN?
+- **Q1** (2026-12-15). Khi app khác (CANoe) đang giữ channel CAN, network đó báo lỗi và không mở, giống LIN. App không dùng chung channel.
