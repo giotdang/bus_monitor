@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from bm_core.bus import ChannelInfo, LinBus
 from bm_core.ldf.model import LdfModel
+from bm_core.network import BusKind
 from bm_hw.simulated import SimulatedBus
 from bm_hw.vector import VectorXlBus, channel_infos, load_xlapi
 
@@ -68,7 +69,15 @@ def create_bus_for(channel: ChannelInfo, ldf: LdfModel | None = None) -> LinBus:
 
 
 def _simulated_channels() -> list[ChannelInfo]:
-    return [ChannelInfo("simulated", "virtual-0", "Virtual bus")]
+    return [
+        ChannelInfo(
+            "simulated",
+            "virtual-0",
+            "Virtual bus",
+            bus_kinds=frozenset({BusKind.LIN}),
+            device_key="Virtual",
+        )
+    ]
 
 
 register_backend("simulated", lambda ldf, _channel: SimulatedBus(ldf), _simulated_channels)

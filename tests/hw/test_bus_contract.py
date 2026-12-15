@@ -3,6 +3,7 @@
 import pytest
 
 from bm_core.bus import BusError, BusState, LinBus
+from bm_core.network import BusKind
 from bm_core.types import LinConfig, Role
 
 from .conftest import BusFactory
@@ -95,3 +96,15 @@ def test_response_can_be_set_before_start(bus_factory: BusFactory) -> None:
 
 def test_read_events_when_closed_is_empty(bus_factory: BusFactory) -> None:
     assert bus_factory().read_events(0) == []
+
+
+def test_contract_time_starts_near_zero_after_start(bus_factory: BusFactory) -> None:
+    """Phase 1: event times count from the bus's own start (Measurement adds offsets)."""
+    bus = bus_factory()
+    bus.open(MASTER)
+    bus.start()
+    assert 0 <= bus.now_us() < 1_000_000
+
+
+def test_contract_lin_bus_kind(bus_factory: BusFactory) -> None:
+    assert bus_factory().kind is BusKind.LIN

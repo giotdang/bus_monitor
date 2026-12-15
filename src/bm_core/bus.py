@@ -1,9 +1,14 @@
-"""The LinBus abstraction every backend implements (VN1611, simulated, replay).
+"""Bus abstractions every backend implements.
 
-Public methods check the bus state and arguments, then call the backend's
-``_do_*`` hooks, so all backends behave the same way on misuse.
-Methods may be called from different threads (scheduler, GUI, dispatcher);
-backends must make their hooks thread-safe.
+:class:`Bus` holds the life cycle every bus type shares (open, start, stop,
+close, reading events); :class:`LinBus` adds LIN traffic. Public methods check
+the bus state and arguments, then call the backend's ``_do_*`` hooks, so all
+backends behave the same way on misuse. Methods may be called from different
+threads (scheduler, GUI, dispatcher); backends must make their hooks thread-safe.
+
+Time: ``now_us()`` and the ``t_us`` of every event count microseconds from the
+bus's own ``start()``. A measurement with several buses adds each bus's start
+offset to put them on one time base.
 """
 
 from __future__ import annotations
@@ -12,7 +17,9 @@ import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
+from typing import ClassVar
 
+from bm_core.network import BusKind, ChannelRef
 from bm_core.types import (
     MAX_DATA_LENGTH,
     ChecksumModel,
@@ -53,14 +60,25 @@ class ChannelInfo:
     #: free again by the time we connect, so connecting is allowed and the driver decides.
     active: bool = False
     capabilities: BusCapabilities = BusCapabilities()
+    bus_kinds: frozenset[BusKind] = frozenset({BusKind.LIN})
+    fd_capable: bool = False  # CAN channels only
+    #: groups channels of one device in the GUI, e.g. "VN1611 #12345"
+    device_key: str = ""
+
+    @property
+    def ref(self) -> ChannelRef:
+        return ChannelRef(self.backend, self.channel_id)
 
 
-class LinBus(ABC):
+class Bus[C, E](ABC):
+    """Life cycle shared by every bus type. ``C`` is the open config, ``E`` the event type."""
+
+    kind: ClassVar[BusKind]
     capabilities: BusCapabilities = BusCapabilities()
 
     def __init__(self) -> None:
         self._state = BusState.CLOSED
-        self._config: LinConfig | None = None
+        self._config: C | None = None
         self._state_lock = threading.RLock()
 
     # ------------------------------------------------------------ state
@@ -70,7 +88,7 @@ class LinBus(ABC):
         return self._state
 
     @property
-    def config(self) -> LinConfig:
+    def config(self) -> C:
         if self._config is None:
             raise BusError("bus is not open")
         return self._config
@@ -80,7 +98,7 @@ class LinBus(ABC):
             allowed = " or ".join(s.name for s in states)
             raise BusError(f"bus is {self._state.name}, needs {allowed}")
 
-    def open(self, config: LinConfig) -> None:
+    def open(self, config: C) -> None:
         with self._state_lock:
             self._require(BusState.CLOSED)
             self._do_open(config)
@@ -114,11 +132,42 @@ class LinBus(ABC):
                     self._state = BusState.CLOSED
                     self._config = None
 
-    def __enter__(self) -> LinBus:
+    def __enter__(self) -> Bus[C, E]:
         return self
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+    def read_events(self, timeout_s: float) -> list[E]:
+        """Events received so far, waiting at most ``timeout_s`` for the first one."""
+        if self._state is BusState.CLOSED:
+            return []
+        return self._do_read_events(timeout_s)
+
+    @abstractmethod
+    def now_us(self) -> int:
+        """Current time on the same base as the events' ``t_us`` (µs since start)."""
+
+    # ------------------------------------------------------------ backend hooks
+
+    @abstractmethod
+    def _do_open(self, config: C) -> None: ...
+
+    @abstractmethod
+    def _do_start(self) -> None: ...
+
+    @abstractmethod
+    def _do_stop(self) -> None: ...
+
+    @abstractmethod
+    def _do_close(self) -> None: ...
+
+    @abstractmethod
+    def _do_read_events(self, timeout_s: float) -> list[E]: ...
+
+
+class LinBus(Bus[LinConfig, LinEvent]):
+    kind = BusKind.LIN
 
     # ------------------------------------------------------------ traffic
 
@@ -164,29 +213,7 @@ class LinBus(ABC):
         self._require(BusState.RUNNING)
         self._do_send_wakeup()
 
-    def read_events(self, timeout_s: float) -> list[LinEvent]:
-        """Events received so far, waiting at most ``timeout_s`` for the first one."""
-        if self._state is BusState.CLOSED:
-            return []
-        return self._do_read_events(timeout_s)
-
-    @abstractmethod
-    def now_us(self) -> int:
-        """Current time on the same base as ``LinEvent.t_us``."""
-
-    # ------------------------------------------------------------ backend hooks
-
-    @abstractmethod
-    def _do_open(self, config: LinConfig) -> None: ...
-
-    @abstractmethod
-    def _do_start(self) -> None: ...
-
-    @abstractmethod
-    def _do_stop(self) -> None: ...
-
-    @abstractmethod
-    def _do_close(self) -> None: ...
+    # ------------------------------------------------------------ LIN hooks
 
     @abstractmethod
     def _do_send_header(self, frame_id: int) -> None: ...
@@ -204,6 +231,3 @@ class LinBus(ABC):
 
     @abstractmethod
     def _do_send_wakeup(self) -> None: ...
-
-    @abstractmethod
-    def _do_read_events(self, timeout_s: float) -> list[LinEvent]: ...

@@ -30,6 +30,7 @@ from collections.abc import Callable
 
 from bm_core.bus import BusCapabilities, BusError, ChannelInfo, LinBus
 from bm_core.ldf.model import LdfModel
+from bm_core.network import BusKind
 from bm_core.protocol import checksum_model_for
 from bm_core.types import (
     ChecksumModel,
@@ -97,6 +98,8 @@ def _to_channel_info(ch: XlChannelInfo) -> ChannelInfo:
         roles=(Role.MASTER, Role.SLAVE),
         active=ch.on_bus,
         capabilities=BusCapabilities(can_send_header=True, can_respond=True, is_live=True),
+        bus_kinds=frozenset({BusKind.LIN}),
+        device_key=f"S/N {ch.serial}" if ch.serial else f"hw {ch.hw_type}:{ch.hw_index}",
     )
 
 
