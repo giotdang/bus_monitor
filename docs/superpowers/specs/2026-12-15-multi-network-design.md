@@ -1,6 +1,6 @@
 # Design: Bus monitor nhiều network (CAN + LIN)
 
-Ngày: 2026-12-15 · Trạng thái: chờ Chi duyệt (đã qua review của người thực hiện) · Phạm vi: thiết kế, chưa code
+Ngày: 2026-12-15 · Trạng thái: Chi đã duyệt (2026-12-15) · Đặc tả yêu cầu: https://claude.ai/artifact/DobKFNJofAq1Y8eM416hE3
 
 ## 1. Mục đích
 
