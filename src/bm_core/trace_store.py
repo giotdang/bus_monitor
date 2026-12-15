@@ -348,7 +348,7 @@ class TraceView:
         return self._store.row_by_seq(self.seq(position))
 
     def __getitem__(self, position: int) -> BusEvent:
-        return self._store[self.seq(position) - self._store.first_seq]
+        return event_of(self.row(position))
 
 
 def event_of(row: Row) -> BusEvent:

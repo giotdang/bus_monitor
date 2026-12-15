@@ -420,3 +420,39 @@ def test_measurement_end_to_end_two_lin_networks(demo_model: LdfModel) -> None:
     m.drain()
     assert {e.network for e in m.trace} == {1, 2}
     m.disconnect()
+
+
+def test_connect_reports_bad_lin_state_without_raising(demo_model: LdfModel) -> None:
+    from bm_core.config import LinNetworkState
+
+    factory = Factory(demo_model, None)
+    m = Measurement(
+        MeasurementConfig(
+            networks=(lin_net(1), lin_net(2)),
+            lin_state={1: LinNetworkState(simulated_nodes=("Ghost",))},
+        ),
+        bus_factory=factory,
+    )
+    report = m.connect()  # a stale setup must not leave claimed channels behind a raise
+    assert report.failed == {}
+    assert "Ghost" in report.warnings[1]
+    assert m.state is MeasurementState.CONNECTED
+    assert m.runtime(1).state is NetworkState.CONNECTED
+    assert m.runtime(2).state is NetworkState.CONNECTED
+    m.disconnect()
+
+
+def test_reader_failing_at_start_ends_in_error(demo_model: LdfModel) -> None:
+    for _ in range(20):  # the race only shows sometimes
+        m, factory = measurement(demo_model, lin_net(1))
+        m.connect()
+
+        def explode(timeout_s: float) -> list[LinEvent]:
+            raise BusError("driver gone")
+
+        factory.buses[1]._do_read_events = explode  # type: ignore[method-assign]
+        m.start()
+        runtime = m.runtime(1)
+        wait_until(lambda r=runtime: r.dispatcher.error is not None)  # type: ignore[misc]
+        assert m.runtime(1).state is NetworkState.ERROR
+        m.disconnect()

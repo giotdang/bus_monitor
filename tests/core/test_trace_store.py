@@ -351,3 +351,14 @@ def test_view_with_network_filter_survives_wrap() -> None:
     assert len(view) == 2
     assert all(view[i].network == 2 for i in range(len(view)))
     assert [view[i].t_us for i in range(2)] == [7, 9]
+
+
+def test_stale_view_never_returns_another_network() -> None:
+    store = TraceStore(4)
+    view = store.view(TraceFilter(networks=frozenset({2})))
+    store.append(LinEvent(0, EventKind.FRAME, 1, network=2))
+    view.refresh()
+    for i in range(1, 5):  # wraps by one; the view is not refreshed
+        store.append(LinEvent(i, EventKind.FRAME, 1, network=1))
+    with pytest.raises(IndexError):
+        view[0]

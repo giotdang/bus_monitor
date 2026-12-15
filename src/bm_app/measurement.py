@@ -155,13 +155,15 @@ class NetworkRuntime:
                 if self.responder is not None:
                     self.responder.apply_all()
                 self.bus.start()
+                # RUNNING before the threads start: a reader failing at once sets ERROR
+                # and must not be overwritten here.
+                self._state = NetworkState.RUNNING
                 self.dispatcher.start()
             except Exception as exc:
                 self._cleanup()
                 self.last_error = exc
                 self._state = NetworkState.ERROR
                 raise
-            self._state = NetworkState.RUNNING
 
     def stop(self) -> None:
         """Stop monitoring; the channel stays claimed. Safe in any state.
@@ -231,9 +233,14 @@ class MeasurementState(Enum):
 
 @dataclass(frozen=True, slots=True)
 class ConnectReport:
-    """Networks that could not be connected or started: network id -> message (English)."""
+    """Networks that could not be connected or started: network id -> message (English).
+
+    ``warnings``: networks that are connected but whose saved setup (responder,
+    simulated nodes) could not be restored completely.
+    """
 
     failed: dict[int, str] = field(default_factory=dict)
+    warnings: dict[int, str] = field(default_factory=dict)
 
 
 class Measurement:
@@ -280,6 +287,7 @@ class Measurement:
             if issues:
                 raise NetworkSetupError("\n".join(i.message for i in issues))
             failed: dict[int, str] = {}
+            warnings: dict[int, str] = {}
             for net in self.config.networks:
                 if not net.enabled:
                     continue
@@ -289,10 +297,13 @@ class Measurement:
                     failed[net.id] = str(exc) or type(exc).__name__
                 else:
                     self.networks[net.id] = runtime
-                    self._apply_lin_state(runtime)
+                    try:
+                        self._apply_lin_state(runtime)
+                    except Exception as exc:  # a stale setup must not leak the claimed channels
+                        warnings[net.id] = f"{net.name}: setup not restored: {exc}"
             if self.networks:
                 self._state = MeasurementState.CONNECTED
-            return ConnectReport(failed)
+            return ConnectReport(failed, warnings)
 
     def _open_network(self, net: NetworkDef) -> NetworkRuntime:
         ldf = _load_network_ldf(net) if net.kind is BusKind.LIN else None
