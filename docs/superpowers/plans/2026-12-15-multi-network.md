@@ -319,4 +319,10 @@ Cổng nghiệm thu: app chạy một network LIN qua `Measurement` giống hệ
 | **5. CAN Send** | 5.1 Model bảng dòng gửi và lưu vào `CanSendRow` · 5.2 Dock: chọn network, bảng, Send, chu kỳ · 5.3 Bảng signal encode/decode hai chiều qua `DbcDatabase` · 5.4 Tắt dock khi listen-only | `bm_app/can_send.py`, `bm_gui/can_send_dock.py` | CTX-01..08 | AT-02, AT-03 |
 | **6. Kiểm thử phần cứng** | Chạy AT-01..13 trên VN1610 + VN1611, sửa lỗi phát hiện, cập nhật `docs/vn1611-thu-nghiem.md` thành tài liệu thử nghiệm nhiều network | `docs/` | NFR-11..19 | Mọi AT đạt hoặc có issue được Chi chấp nhận |
 
+**Việc mang sang từ review giai đoạn 1** (đưa vào kế hoạch chi tiết của giai đoạn tương ứng):
+
+- Giai đoạn 3: Trace view hiện dựng lại toàn bộ mỗi tick khi ring đầy (0,9 s với 1 triệu hàng). Cần xử lý trước khi CAN làm đầy ring trong vài phút: dùng số thứ tự sẵn có, chỉ bỏ phần đầu đã bị ghi đè.
+- Giai đoạn 3: `offset_us` lấy ngay lúc `bus.start`, không lấy trước `open`/`apply_all`. Bộ đếm slot FD không được tràn trường 32 bit.
+- Giai đoạn 4: thứ tự giữa các lần drain. Event network 2 có thể tới muộn hơn một tick so với network 1. Giữ lại event mới hơn mốc nước (watermark) của các network đang chạy, thêm test qua nhiều lần drain. Hiện `ConnectReport.warnings` lên giao diện.
+
 Thứ tự phụ thuộc: 0 → 1 → 2 → 3 → 4 → 5 → 6. Giai đoạn 2 và 3 không phụ thuộc nhau, có thể làm 3 trước nếu Chi muốn thử CAN trên phần cứng sớm. Giai đoạn 4 cần cả 2 và 3.
