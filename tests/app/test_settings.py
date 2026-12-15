@@ -7,10 +7,12 @@ from bm_app.connection import ConnectionRequest, settings_from_request
 from bm_app.settings import (
     ConnectSettings,
     load_connect_settings,
+    network_from_connect_settings,
     save_connect_settings,
     settings_path,
 )
 from bm_core.bus import ChannelInfo
+from bm_core.network import BusKind, ChannelRef, LinParams, NetworkDef
 from bm_core.types import LinVersion, Role
 
 
@@ -64,3 +66,28 @@ def test_unwritable_location_is_reported_not_raised(tmp_path: Path) -> None:
     blocker = tmp_path / "file"
     blocker.write_text("x")
     assert not save_connect_settings(ConnectSettings(), blocker / "settings.json")
+
+
+def test_network_from_old_connect_settings() -> None:
+    """CFG-05: the single LIN connection of older versions becomes network LIN1."""
+    settings = ConnectSettings(
+        backend="vector",
+        channel_id="1:0:0",
+        role=Role.SLAVE,
+        baudrate=10417,
+        version=LinVersion.V2_2,
+        ldf_path="x.ldf",
+    )
+    assert network_from_connect_settings(settings) == NetworkDef(
+        id=1,
+        name="LIN1",
+        kind=BusKind.LIN,
+        channel=ChannelRef("vector", "1:0:0"),
+        params=LinParams(Role.SLAVE, 10417, LinVersion.V2_2),
+        databases=("x.ldf",),
+    )
+
+
+def test_network_from_empty_connect_settings_has_no_channel() -> None:
+    net = network_from_connect_settings(ConnectSettings())
+    assert (net.channel, net.databases) == (None, ())

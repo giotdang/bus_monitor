@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from bm_core.network import BusKind, ChannelRef, LinParams, NetworkDef
 from bm_core.types import LinVersion, Role
 
 FILE_NAME = "settings.json"
@@ -111,3 +112,18 @@ def save_connect_settings(settings: ConnectSettings, path: Path | None = None) -
     except OSError:
         return False
     return True
+
+
+def network_from_connect_settings(settings: ConnectSettings) -> NetworkDef:
+    """The single LIN connection of older versions as network ``LIN1`` (CFG-05)."""
+    channel = None
+    if settings.backend and settings.channel_id:
+        channel = ChannelRef(settings.backend, settings.channel_id)
+    return NetworkDef(
+        id=1,
+        name="LIN1",
+        kind=BusKind.LIN,
+        channel=channel,
+        params=LinParams(settings.role, settings.baudrate, settings.version),
+        databases=(settings.ldf_path,) if settings.ldf_path else (),
+    )
