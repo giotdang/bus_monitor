@@ -6,11 +6,17 @@ Everything here is immutable and free of I/O so it can cross thread boundaries
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from enum import Enum
 
 MAX_FRAME_ID = 0x3F
 MAX_DATA_LENGTH = 8
+MAX_CAN_STD_ID = 0x7FF
+MAX_CAN_EXT_ID = 0x1FFF_FFFF
+MAX_CAN_DATA_LENGTH = 8
+#: payload lengths a CAN FD frame can have
+CAN_FD_LENGTHS: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
 
 
 class Role(Enum):
@@ -73,7 +79,7 @@ def check_frame_id(frame_id: int) -> int:
 
 
 @dataclass(frozen=True, slots=True)
-class BusConfig:
+class LinConfig:
     """How a channel is opened."""
 
     channel: str  # e.g. "VN1611 #1234 LIN1" or "sim:0"
@@ -98,6 +104,7 @@ class LinEvent:
     checksum_model: ChecksumModel | None = None
     direction: Direction = Direction.RX
     raw_flags: int = 0  # original backend flags, kept for debugging
+    network: int = 0  # NetworkDef.id; set by the dispatcher, 0 = not tagged
 
     def __post_init__(self) -> None:
         if self.frame_id is not None:
@@ -125,3 +132,69 @@ _ERROR_KINDS = frozenset(
         EventKind.BUS_ERROR,
     }
 )
+
+
+class CanEventKind(Enum):
+    FRAME = 1
+    ERROR_FRAME = 2
+    ERROR_ACTIVE = 3  # controller state changes
+    ERROR_PASSIVE = 4
+    BUS_OFF = 5
+    BUS_ERROR = 6  # the backend failed (driver error, device unplugged)
+    MARKER = 7
+
+
+_CAN_ERROR_KINDS = frozenset(
+    {
+        CanEventKind.ERROR_FRAME,
+        CanEventKind.ERROR_PASSIVE,
+        CanEventKind.BUS_OFF,
+        CanEventKind.BUS_ERROR,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CanEvent:
+    """One CAN / CAN FD bus event, as delivered by every CanBus backend."""
+
+    t_us: int  # microseconds since the bus started
+    kind: CanEventKind
+    can_id: int = 0
+    extended: bool = False
+    remote: bool = False
+    fd: bool = False
+    brs: bool = False  # bit rate switch (FD)
+    esi: bool = False  # error state indicator (FD)
+    data: bytes = b""
+    direction: Direction = Direction.RX
+    network: int = 0
+
+    def __post_init__(self) -> None:
+        limit = MAX_CAN_EXT_ID if self.extended else MAX_CAN_STD_ID
+        if not 0 <= self.can_id <= limit:
+            width = "29-bit" if self.extended else "11-bit"
+            raise ValueError(f"{width} CAN id must be 0..{limit:#x}, got {self.can_id!r}")
+        if self.fd:
+            if len(self.data) not in CAN_FD_LENGTHS:
+                raise ValueError(f"CAN FD data length must be one of {CAN_FD_LENGTHS}")
+        elif len(self.data) > MAX_CAN_DATA_LENGTH:
+            raise ValueError(f"classic CAN data is at most 8 bytes, got {len(self.data)}")
+
+    @property
+    def dlc(self) -> int:
+        return len(self.data)
+
+    @property
+    def is_error(self) -> bool:
+        return self.kind in _CAN_ERROR_KINDS
+
+
+BusEvent = LinEvent | CanEvent
+
+
+def with_network(event: BusEvent, network: int) -> BusEvent:
+    """``event`` tagged with the network it came from."""
+    if event.network == network:
+        return event
+    return dataclasses.replace(event, network=network)

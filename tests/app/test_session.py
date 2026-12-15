@@ -9,7 +9,7 @@ from bm_app.registry import create_bus
 from bm_app.session import Session, SessionState
 from bm_core.bus import BusError, BusState
 from bm_core.ldf import LdfModel
-from bm_core.types import BusConfig, Direction, EventKind, LinEvent, Role
+from bm_core.types import Direction, EventKind, LinConfig, LinEvent, Role
 from bm_hw.simulated import SimulatedBus
 
 
@@ -28,7 +28,7 @@ class ListLog:
 def make_session(
     model: LdfModel, role: Role = Role.MASTER, virtual_nodes: list[str] | None = None
 ) -> Session:
-    config = BusConfig(channel="sim:0", role=role, baudrate=model.baudrate)
+    config = LinConfig(channel="sim:0", role=role, baudrate=model.baudrate)
     bus = (
         create_bus("simulated", model)
         if virtual_nodes is None
@@ -136,7 +136,7 @@ def test_responses_survive_stop_and_start(demo_model: LdfModel) -> None:
 
 def test_start_failure_cleans_up_and_reports(demo_model: LdfModel) -> None:
     session = make_session(demo_model)
-    session.bus.open(BusConfig(channel="x", role=Role.MASTER))
+    session.bus.open(LinConfig(channel="x", role=Role.MASTER))
     session.bus.start()  # already running: Session.start() cannot start it again
     with pytest.raises(BusError, match="RUNNING"):
         session.start()
@@ -194,7 +194,7 @@ def test_stop_keeps_the_channel_and_close_releases_it(demo_model: LdfModel) -> N
     api = FakeXlApi()
     for _ in range(3):  # connect / disconnect several times in one process
         session = Session(
-            VectorXlBus(api, ldf=demo_model), BusConfig("VN1611", Role.MASTER), demo_model
+            VectorXlBus(api, ldf=demo_model), LinConfig("VN1611", Role.MASTER), demo_model
         )
         session.responder.set_raw(0x20, b"\x01\x02")
         for _ in range(2):
@@ -214,7 +214,7 @@ def test_failing_deactivate_still_releases_the_channel_on_close(demo_model: LdfM
 
     api = FakeXlApi()
     session = Session(
-        VectorXlBus(api, ldf=demo_model), BusConfig("VN1611", Role.MASTER), demo_model
+        VectorXlBus(api, ldf=demo_model), LinConfig("VN1611", Role.MASTER), demo_model
     )
     session.start()
     api.fail_on["deactivate_channel"] = 118
@@ -225,7 +225,7 @@ def test_failing_deactivate_still_releases_the_channel_on_close(demo_model: LdfM
     assert api.port is None
     assert api.driver_refs == 0
     api.fail_on.clear()
-    again = Session(VectorXlBus(api, ldf=demo_model), BusConfig("VN1611", Role.MASTER), demo_model)
+    again = Session(VectorXlBus(api, ldf=demo_model), LinConfig("VN1611", Role.MASTER), demo_model)
     again.start()  # reconnect works in the same process
     again.close()
     assert api.port is None

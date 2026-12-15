@@ -11,7 +11,7 @@ from bm_app.settings import ConnectSettings
 from bm_core.bus import ChannelInfo
 from bm_core.ldf.loader import load_ldf
 from bm_core.ldf.model import LdfModel
-from bm_core.types import BusConfig, LinVersion, Role
+from bm_core.types import LinConfig, LinVersion, Role
 
 
 class ConnectionSetupError(RuntimeError):
@@ -49,7 +49,7 @@ def open_session(request: ConnectionRequest) -> Session:
     check_request(request)
     ldf = load_request_ldf(request.ldf_path)
     try:
-        config = BusConfig(request.channel.device, request.role, request.baudrate, request.version)
+        config = LinConfig(request.channel.device, request.role, request.baudrate, request.version)
     except ValueError as exc:
         raise ConnectionSetupError(str(exc)) from exc
     return Session(create_bus_for(request.channel, ldf), config, ldf)

@@ -15,8 +15,8 @@ from enum import Enum
 
 from bm_core.types import (
     MAX_DATA_LENGTH,
-    BusConfig,
     ChecksumModel,
+    LinConfig,
     LinEvent,
     Role,
     check_frame_id,
@@ -60,7 +60,7 @@ class LinBus(ABC):
 
     def __init__(self) -> None:
         self._state = BusState.CLOSED
-        self._config: BusConfig | None = None
+        self._config: LinConfig | None = None
         self._state_lock = threading.RLock()
 
     # ------------------------------------------------------------ state
@@ -70,7 +70,7 @@ class LinBus(ABC):
         return self._state
 
     @property
-    def config(self) -> BusConfig:
+    def config(self) -> LinConfig:
         if self._config is None:
             raise BusError("bus is not open")
         return self._config
@@ -80,7 +80,7 @@ class LinBus(ABC):
             allowed = " or ".join(s.name for s in states)
             raise BusError(f"bus is {self._state.name}, needs {allowed}")
 
-    def open(self, config: BusConfig) -> None:
+    def open(self, config: LinConfig) -> None:
         with self._state_lock:
             self._require(BusState.CLOSED)
             self._do_open(config)
@@ -177,7 +177,7 @@ class LinBus(ABC):
     # ------------------------------------------------------------ backend hooks
 
     @abstractmethod
-    def _do_open(self, config: BusConfig) -> None: ...
+    def _do_open(self, config: LinConfig) -> None: ...
 
     @abstractmethod
     def _do_start(self) -> None: ...

@@ -13,7 +13,7 @@ import time
 from bm_app.registry import create_bus_for, scan_channels
 from bm_core.clock import MonotonicClock
 from bm_core.scheduler import Scheduler, periodic_table
-from bm_core.types import BusConfig, LinVersion, Role
+from bm_core.types import LinConfig, LinVersion, Role
 
 
 def main() -> int:
@@ -29,7 +29,7 @@ def main() -> int:
     channel = free[0]
     print("Opening", channel.device, "as master, 19200 bit/s, LIN 2.1")
     bus = create_bus_for(channel)
-    bus.open(BusConfig(channel.device, Role.MASTER, 19200, LinVersion.V2_1))
+    bus.open(LinConfig(channel.device, Role.MASTER, 19200, LinVersion.V2_1))
     bus.start()
     scheduler = Scheduler(bus, MonotonicClock())
     scheduler.run(periodic_table(0x10, 10))

@@ -3,7 +3,7 @@
 import pytest
 
 from bm_core.bus import BusError, BusState, LinBus
-from bm_core.types import BusConfig, Role
+from bm_core.types import LinConfig, Role
 
 from .conftest import BusFactory
 
@@ -13,8 +13,8 @@ def state(bus: LinBus) -> BusState:
     return bus.state
 
 
-MASTER = BusConfig(channel="test", role=Role.MASTER)
-SLAVE = BusConfig(channel="test", role=Role.SLAVE)
+MASTER = LinConfig(channel="test", role=Role.MASTER)
+SLAVE = LinConfig(channel="test", role=Role.SLAVE)
 
 
 def test_lifecycle(bus_factory: BusFactory) -> None:

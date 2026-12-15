@@ -111,7 +111,7 @@ def test_connected_channel_is_marked_and_selectable(qapp: QApplication) -> None:
 
 def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QApplication) -> None:
     from bm_app.session import Session
-    from bm_core.types import BusConfig
+    from bm_core.types import LinConfig
     from bm_hw.vector import VectorXlBus
     from bm_hw.vector.fake import FakeXlApi
 
@@ -120,7 +120,7 @@ def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QAppli
     channel = ChannelInfo("vector", "1", "VN1611 Ch1")
     for _ in range(3):
         bus = VectorXlBus(api)
-        window.set_session(Session(bus, BusConfig("VN1611", Role.MASTER)), channel)
+        window.set_session(Session(bus, LinConfig("VN1611", Role.MASTER)), channel)
         assert window.disconnect_action.isEnabled()
         window.start_measurement()
         assert api.port is not None
@@ -139,13 +139,13 @@ def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QAppli
 
 def test_bus_failure_stops_the_run_and_disconnect_releases(qapp: QApplication) -> None:
     from bm_app.session import Session
-    from bm_core.types import BusConfig
+    from bm_core.types import LinConfig
     from bm_hw.vector import VectorXlBus
     from bm_hw.vector.fake import FakeXlApi
 
     api = FakeXlApi()
     window = MainWindow()
-    window.set_session(Session(VectorXlBus(api), BusConfig("VN1611", Role.MASTER)))
+    window.set_session(Session(VectorXlBus(api), LinConfig("VN1611", Role.MASTER)))
     window.start_measurement()
     window.session._on_failure(RuntimeError("cable pulled"))  # type: ignore[union-attr]
     window.drain()

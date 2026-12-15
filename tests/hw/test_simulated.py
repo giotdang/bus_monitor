@@ -7,11 +7,11 @@ from bm_core.clock import FakeClock
 from bm_core.ldf import LdfModel
 from bm_core.protocol import checksum
 from bm_core.types import (
-    BusConfig,
     ChecksumModel,
     Direction,
     EventKind,
     Fault,
+    LinConfig,
     LinEvent,
     LinVersion,
     Role,
@@ -20,7 +20,7 @@ from bm_hw.simulated import GO_TO_SLEEP, SimulatedBus, VirtualSlave
 
 
 def running(bus: SimulatedBus, role: Role = Role.MASTER) -> SimulatedBus:
-    bus.open(BusConfig(channel="sim:0", role=role, version=LinVersion.V2_2))
+    bus.open(LinConfig(channel="sim:0", role=role, version=LinVersion.V2_2))
     bus.start()
     return bus
 

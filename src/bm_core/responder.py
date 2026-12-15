@@ -27,9 +27,9 @@ from bm_core.ldf.model import FrameKind, LdfModel
 from bm_core.protocol import checksum_model_for
 from bm_core.types import (
     MAX_DATA_LENGTH,
-    BusConfig,
     ChecksumModel,
     Fault,
+    LinConfig,
     Role,
     check_frame_id,
 )
@@ -58,7 +58,7 @@ def _other(model: ChecksumModel) -> ChecksumModel:
 
 class SlaveResponder:
     def __init__(
-        self, bus: LinBus, ldf: LdfModel | None = None, config: BusConfig | None = None
+        self, bus: LinBus, ldf: LdfModel | None = None, config: LinConfig | None = None
     ) -> None:
         """``config`` is used for role and LIN version while the bus is still closed,
         so responses can be prepared before the channel is opened."""
@@ -204,7 +204,7 @@ class SlaveResponder:
             raise KeyError(f"no response defined for 0x{frame_id:02X}")
         return state
 
-    def _current_config(self) -> BusConfig:
+    def _current_config(self) -> LinConfig:
         if self._bus.state is not BusState.CLOSED:
             return self._bus.config
         if self._config is None:

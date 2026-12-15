@@ -28,11 +28,11 @@ from bm_core.codec import initial_data
 from bm_core.ldf.model import LdfModel
 from bm_core.protocol import HEADER_BITS, checksum, checksum_model_for, frame_timing
 from bm_core.types import (
-    BusConfig,
     ChecksumModel,
     Direction,
     EventKind,
     Fault,
+    LinConfig,
     LinEvent,
     check_frame_id,
 )
@@ -137,7 +137,7 @@ class SimulatedBus(LinBus):
     def now_us(self) -> int:
         return round((self._clock.now() - self._t0) * 1_000_000)
 
-    def _do_open(self, config: BusConfig) -> None:
+    def _do_open(self, config: LinConfig) -> None:
         pass
 
     def _do_start(self) -> None:

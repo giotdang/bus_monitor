@@ -8,7 +8,7 @@ import pytest
 from bm_app.dispatcher import EventDispatcher
 from bm_core.bus import LinBus
 from bm_core.ldf import LdfModel
-from bm_core.types import BusConfig, EventKind, LinEvent, Role
+from bm_core.types import EventKind, LinConfig, LinEvent, Role
 from bm_hw.simulated import SimulatedBus
 
 
@@ -31,7 +31,7 @@ class BrokenLog(ListLog):
 
 def running_bus(model: LdfModel) -> SimulatedBus:
     bus = SimulatedBus(model)
-    bus.open(BusConfig(channel="sim:0", role=Role.MASTER))
+    bus.open(LinConfig(channel="sim:0", role=Role.MASTER))
     bus.start()
     return bus
 
@@ -121,7 +121,7 @@ class ExplodingBus(SimulatedBus):
 
 def test_bus_failure_is_reported_and_stops_reading() -> None:
     bus: LinBus = ExplodingBus()
-    bus.open(BusConfig(channel="sim:0", role=Role.MASTER))
+    bus.open(LinConfig(channel="sim:0", role=Role.MASTER))
     bus.start()
     errors: list[Exception] = []
     dispatcher = EventDispatcher(bus, on_error=errors.append, poll_s=0.01)

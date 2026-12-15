@@ -8,11 +8,11 @@ from bm_app.registry import create_bus_for
 from bm_core.bus import ChannelInfo
 from bm_core.clock import MonotonicClock
 from bm_core.scheduler import Scheduler, periodic_table
-from bm_core.types import BusConfig, EventKind, LinVersion, Role
+from bm_core.types import EventKind, LinConfig, LinVersion, Role
 
 pytestmark = pytest.mark.hil
 
-CONFIG = BusConfig("hil", Role.MASTER, 19200, LinVersion.V2_1)
+CONFIG = LinConfig("hil", Role.MASTER, 19200, LinVersion.V2_1)
 
 
 def test_open_start_stop_close(lin_channel: ChannelInfo) -> None:

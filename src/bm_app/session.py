@@ -24,7 +24,7 @@ from bm_core.responder import SlaveResponder
 from bm_core.scheduler import Scheduler
 from bm_core.stats import Stats
 from bm_core.trace_store import DEFAULT_CAPACITY, TraceStore
-from bm_core.types import BusConfig, EventKind, LinEvent
+from bm_core.types import EventKind, LinConfig, LinEvent
 
 
 class SessionState(Enum):
@@ -37,7 +37,7 @@ class Session:
     def __init__(
         self,
         bus: LinBus,
-        config: BusConfig,
+        config: LinConfig,
         ldf: LdfModel | None = None,
         *,
         scheduler_clock: Clock | None = None,

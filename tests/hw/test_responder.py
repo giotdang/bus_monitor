@@ -7,11 +7,11 @@ from bm_core.clock import FakeClock
 from bm_core.ldf import LdfModel
 from bm_core.responder import SlaveResponder
 from bm_core.types import (
-    BusConfig,
     ChecksumModel,
     Direction,
     EventKind,
     Fault,
+    LinConfig,
     LinEvent,
     LinVersion,
     Role,
@@ -21,7 +21,7 @@ from bm_hw.simulated import SimulatedBus
 
 def make_bus(model: LdfModel, role: Role, virtual_nodes: list[str] | None = None) -> SimulatedBus:
     bus = SimulatedBus(model, clock=FakeClock(), virtual_nodes=virtual_nodes or [])
-    bus.open(BusConfig(channel="sim:0", role=role, version=LinVersion.V2_2))
+    bus.open(LinConfig(channel="sim:0", role=role, version=LinVersion.V2_2))
     return bus
 
 
@@ -183,7 +183,7 @@ def test_apply_all_after_reopen(demo_model: LdfModel) -> None:
     responder = SlaveResponder(bus, demo_model)
     responder.simulate_nodes({"SeatCtrl"})
     bus.close()  # the simulated bus forgets its responses
-    bus.open(BusConfig(channel="sim:0", role=Role.MASTER, version=LinVersion.V2_2))
+    bus.open(LinConfig(channel="sim:0", role=Role.MASTER, version=LinVersion.V2_2))
     bus.start()
     assert answer(bus, 0x20).kind is EventKind.NO_RESPONSE
     responder.apply_all()
@@ -208,7 +208,7 @@ def test_needs_an_open_bus_and_an_ldf_for_signals(demo_model: LdfModel) -> None:
 
 
 def test_table_can_be_prepared_while_the_bus_is_closed(demo_model: LdfModel) -> None:
-    config = BusConfig(channel="sim:0", role=Role.SLAVE, version=LinVersion.V2_2)
+    config = LinConfig(channel="sim:0", role=Role.SLAVE, version=LinVersion.V2_2)
     bus = SimulatedBus(demo_model, clock=FakeClock(), virtual_nodes=[])
     responder = SlaveResponder(bus, demo_model, config)
     with pytest.raises(ValueError, match="cannot simulate the master"):

@@ -8,11 +8,11 @@ from bm_app.registry import create_bus
 from bm_app.session import Session
 from bm_core.codec import decode
 from bm_core.ldf import LdfModel
-from bm_core.types import BusConfig, Direction, EventKind, Role
+from bm_core.types import Direction, EventKind, LinConfig, Role
 
 
 def test_master_runs_the_ldf_schedule_and_trace_decodes(demo_model: LdfModel) -> None:
-    config = BusConfig(channel="sim:0", role=Role.MASTER, baudrate=demo_model.baudrate)
+    config = LinConfig(channel="sim:0", role=Role.MASTER, baudrate=demo_model.baudrate)
     session = Session(create_bus("simulated", demo_model), config, demo_model)
     # The app plays the master (and answers its own frames); both slaves are virtual ECUs.
     session.responder.simulate_nodes({"MasterECU"})

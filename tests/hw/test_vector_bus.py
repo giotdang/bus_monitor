@@ -13,11 +13,11 @@ from bm_core.bus import BusError, BusState, LinBus
 from bm_core.ldf import LdfModel
 from bm_core.scheduler import periodic_table
 from bm_core.types import (
-    BusConfig,
     ChecksumModel,
     Direction,
     EventKind,
     Fault,
+    LinConfig,
     LinEvent,
     LinVersion,
     Role,
@@ -26,8 +26,8 @@ from bm_hw.vector import VectorXlBus, XlNotAvailableError, channel_infos, load_x
 from bm_hw.vector import xlapi as xl
 from bm_hw.vector.fake import FakeXlApi, default_vn1611_channel
 
-MASTER = BusConfig("VN1611", Role.MASTER, 19200, LinVersion.V2_2)
-SLAVE = BusConfig("VN1611", Role.SLAVE, 19200, LinVersion.V2_2)
+MASTER = LinConfig("VN1611", Role.MASTER, 19200, LinVersion.V2_2)
+SLAVE = LinConfig("VN1611", Role.SLAVE, 19200, LinVersion.V2_2)
 
 
 def make(api: FakeXlApi, ldf: LdfModel | None = None) -> VectorXlBus:
@@ -127,7 +127,7 @@ def test_open_configures_the_port_from_config_and_ldf(demo_model: LdfModel) -> N
 def test_slave_role_and_old_version_without_ldf() -> None:
     api = FakeXlApi()
     bus = make(api)
-    bus.open(BusConfig("VN1611", Role.SLAVE, 9600, LinVersion.V1_3))
+    bus.open(LinConfig("VN1611", Role.SLAVE, 9600, LinVersion.V1_3))
     assert (api.mode, api.baudrate, api.version) == (xl.XL_LIN_SLAVE, 9600, xl.XL_LIN_VERSION_1_3)
     assert set(api.checksum_table) == {xl.XL_LIN_CHECKSUM_CLASSIC}  # LIN 1.3: classic everywhere
     bus.close()
@@ -372,7 +372,7 @@ def test_wakeup_and_unimplemented_sleep() -> None:
 def test_session_runs_a_schedule_on_the_vector_backend(demo_model: LdfModel) -> None:
     api = FakeXlApi()
     api.add_external_slave(0x20, bytes([0xFF, 0xFF, 0, 0]))
-    config = BusConfig("VN1611", Role.MASTER, 19200, LinVersion.V2_2)
+    config = LinConfig("VN1611", Role.MASTER, 19200, LinVersion.V2_2)
     session = Session(VectorXlBus(api, None, demo_model), config, demo_model)
     session.responder.set_raw(0x10, bytes([3, 0]))
     session.responder.inject_fault(0x10, Fault.WRONG_CHECKSUM)

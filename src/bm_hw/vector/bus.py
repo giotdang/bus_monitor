@@ -32,10 +32,10 @@ from bm_core.bus import BusCapabilities, BusError, ChannelInfo, LinBus
 from bm_core.ldf.model import LdfModel
 from bm_core.protocol import checksum_model_for
 from bm_core.types import (
-    BusConfig,
     ChecksumModel,
     Direction,
     EventKind,
+    LinConfig,
     LinEvent,
     LinVersion,
     Role,
@@ -166,7 +166,7 @@ class VectorXlBus(LinBus):
 
     # ------------------------------------------------------------ LinBus hooks
 
-    def _do_open(self, config: BusConfig) -> None:
+    def _do_open(self, config: LinConfig) -> None:
         api = self.api
         try:
             api.open_driver()

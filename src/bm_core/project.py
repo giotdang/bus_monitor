@@ -19,11 +19,11 @@ from typing import Any
 from bm_core.responder import ResponseState, SlaveResponder
 from bm_core.trace_store import TraceFilter
 from bm_core.types import (
-    BusConfig,
     ChecksumModel,
     Direction,
     EventKind,
     Fault,
+    LinConfig,
     LinVersion,
     Role,
 )
@@ -91,8 +91,8 @@ class ProjectConfig:
     log: LogConfig = field(default_factory=LogConfig)
     window_state: str | None = None  # opaque: base64 of the GUI's dock layout
 
-    def bus_config(self) -> BusConfig:
-        return BusConfig(
+    def bus_config(self) -> LinConfig:
+        return LinConfig(
             channel=self.channel, role=self.role, baudrate=self.baudrate, version=self.version
         )
 
