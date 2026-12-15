@@ -6,10 +6,9 @@ test or a script.
 
 Start order: open bus, push the response table, activate the channel, start
 reading. Stop order: scheduler, channel (deactivate), then the dispatcher
-collects what is left, the log is closed and the bus is closed. Closing on
-every stop releases the hardware completely (port and driver), so the channel
-is free for this or another tool until the next start; the response table
-lives in the responder and is pushed again on start.
+collects what is left and the log is closed. Stop keeps the port open, so this
+app still owns the channel and Start works again right away. Close (Disconnect)
+releases the hardware completely: port and driver.
 """
 
 from __future__ import annotations
@@ -113,10 +112,9 @@ class Session:
             self._state = SessionState.RUNNING
 
     def stop(self) -> None:
-        """Stop everything and release the channel. Safe to call in any state.
+        """Stop monitoring; the channel stays claimed. Safe to call in any state.
 
-        Every step runs even if an earlier one fails; the first error is raised
-        after the bus has been closed.
+        Every step runs even if an earlier one fails; the first error is raised.
         """
         with self._lock:
             self._cleanup()
@@ -124,12 +122,18 @@ class Session:
                 self._state = SessionState.IDLE
 
     def close(self) -> None:
-        """Stop and release the channel for good (Disconnect)."""
+        """Stop and release the channel completely (Disconnect).
+
+        The bus is closed even when stopping fails, so the port is never leaked.
+        """
         with self._lock:
             try:
                 self.stop()
             finally:
-                self._state = SessionState.IDLE
+                try:
+                    self.bus.close()
+                finally:
+                    self._state = SessionState.IDLE
 
     def _cleanup(self) -> None:
         try:
@@ -138,11 +142,8 @@ class Session:
             try:
                 self.bus.stop()
             finally:
-                try:
-                    self.dispatcher.stop()  # reads what the bus still holds
-                    self.dispatcher.set_log(None)
-                finally:
-                    self.bus.close()
+                self.dispatcher.stop()  # reads what the bus still holds
+                self.dispatcher.set_log(None)
 
     # ------------------------------------------------------------ GUI side
 

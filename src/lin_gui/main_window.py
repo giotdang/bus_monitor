@@ -160,7 +160,7 @@ class MainWindow(QMainWindow):
         self._timer.stop()
         self.drain()  # pick up what is left
         try:
-            self._session.stop()  # also releases the channel until the next Start
+            self._session.stop()  # the channel stays claimed until Disconnect
         except Exception as exc:
             QMessageBox.warning(self, "Stop", str(exc))
         self.drain()
@@ -172,7 +172,7 @@ class MainWindow(QMainWindow):
         failed = self._session.state is SessionState.ERROR and self._timer.isActive()
         if failed:
             self._timer.stop()
-            # release the channel, a broken run must not keep it (error is in last_error)
+            # stop the broken run (error is in last_error); Disconnect releases the channel
             with contextlib.suppress(Exception):
                 self._session.stop()
         events = self._session.drain()

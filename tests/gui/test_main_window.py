@@ -125,7 +125,8 @@ def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QAppli
         window.start_measurement()
         assert api.port is not None
         window.stop_measurement()
-        assert api.port is None  # Stop already frees the channel
+        assert api.port is not None  # Stop keeps the channel; Start again right away
+        assert not api.activated
         window.start_measurement()
         window.stop_measurement()
         window.disconnect()
@@ -136,7 +137,7 @@ def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QAppli
     window.close()
 
 
-def test_bus_failure_releases_the_channel(qapp: QApplication) -> None:
+def test_bus_failure_stops_the_run_and_disconnect_releases(qapp: QApplication) -> None:
     from lin_app.session import Session
     from lin_core.types import BusConfig
     from lin_hw.vector import VectorXlBus
@@ -148,7 +149,9 @@ def test_bus_failure_releases_the_channel(qapp: QApplication) -> None:
     window.start_measurement()
     window.session._on_failure(RuntimeError("cable pulled"))  # type: ignore[union-attr]
     window.drain()
-    assert api.port is None
+    assert not api.activated  # the broken run is stopped
     assert "Error" in window._status.text()
     assert window.connect_action.isEnabled()
+    window.disconnect()
+    assert api.port is None
     window.close()
