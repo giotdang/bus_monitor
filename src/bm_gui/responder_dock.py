@@ -23,13 +23,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from bm_app.measurement import NetworkRuntime
+from bm_app.measurement import Measurement, NetworkRuntime
 from bm_app.trace_presenter import summarize
 from bm_core.bus import BusError
 from bm_core.codec import initial_data
 from bm_core.ldf.model import SignalDef
+from bm_core.network import BusKind
 from bm_core.responder import ResponseState, SlaveResponder
 from bm_core.types import MAX_DATA_LENGTH, Fault
+from bm_gui.network_picker import NetworkPicker
 
 _COLUMNS = ("On", "ID", "Frame", "Node", "Data", "Fault", "Decoded")
 _COL_ON, _COL_ID, _COL_FRAME, _COL_NODE, _COL_DATA, _COL_FAULT, _COL_DECODED = range(7)
@@ -123,6 +125,12 @@ class ResponderDock(QWidget):
         splitter.setStretchFactor(1, 1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
+        self.network_picker = NetworkPicker(
+            frozenset({BusKind.LIN}),
+            "No LIN network in the configuration: add one in Network setup.",
+        )
+        self.network_picker.runtime_selected.connect(self.set_runtime)
+        layout.addWidget(self.network_picker)
         layout.addWidget(splitter)
 
         self._nodes.itemChanged.connect(self._on_nodes_changed)
@@ -134,6 +142,10 @@ class ResponderDock(QWidget):
         self._update_enabled()
 
     # ------------------------------------------------------------ runtime
+
+    def set_measurement(self, measurement: Measurement | None) -> None:
+        """List the networks of ``measurement`` and show the one picked (the first by default)."""
+        self.network_picker.set_measurement(measurement)
 
     def set_runtime(self, runtime: NetworkRuntime | None) -> None:
         """Show the responder of a LIN network; anything else clears the dock."""

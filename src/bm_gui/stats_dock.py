@@ -13,16 +13,22 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from bm_app.measurement import NetworkRuntime
+from bm_app.measurement import Measurement, NetworkRuntime
 from bm_app.signal_monitor import SignalMonitor, SignalValue
-from bm_core.types import BusEvent, EventKind, LinEvent
+from bm_core.network import BusKind
+from bm_core.types import BusEvent, CanEventKind, EventKind
+from bm_gui.network_picker import NetworkPicker
 
-_ERROR_LABELS = {
+_ERROR_LABELS: dict[EventKind | CanEventKind, str] = {
     EventKind.CHECKSUM_ERROR: "Checksum errors",
     EventKind.NO_RESPONSE: "No response",
     EventKind.SYNC_ERROR: "Sync errors",
     EventKind.BIT_ERROR: "Bit errors",
     EventKind.BUS_ERROR: "Bus errors",
+    CanEventKind.ERROR_FRAME: "Error frames",
+    CanEventKind.ERROR_PASSIVE: "Error passive",
+    CanEventKind.BUS_OFF: "Bus off",
+    CanEventKind.BUS_ERROR: "Bus errors",
 }
 _COLUMNS = ("Frame", "Signal", "Value", "Raw", "Changes")
 
@@ -59,12 +65,21 @@ class StatsDock(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
+        self.network_picker = NetworkPicker(
+            frozenset({BusKind.LIN, BusKind.CAN}), "No active network: open Network setup."
+        )
+        self.network_picker.runtime_selected.connect(self.set_runtime)
+        layout.addWidget(self.network_picker)
         layout.addLayout(form)
         layout.addWidget(self._filter)
         layout.addWidget(self._table, 1)
         self._filter.textChanged.connect(self.refresh)
 
     # ------------------------------------------------------------ runtime
+
+    def set_measurement(self, measurement: Measurement | None) -> None:
+        """List the networks of ``measurement`` and show the one picked (the first by default)."""
+        self.network_picker.set_measurement(measurement)
 
     def set_runtime(self, runtime: NetworkRuntime | None) -> None:
         self._runtime = runtime
@@ -78,9 +93,7 @@ class StatsDock(QWidget):
             return
         if self._monitor.database is not runtime.database:  # the files were reloaded
             self._monitor.set_database(runtime.database)
-        self._monitor.update(
-            [e for e in events if isinstance(e, LinEvent) and e.network == runtime.id]
-        )
+        self._monitor.update([e for e in events if e.network == runtime.id])
         self.refresh()
 
     def clear(self) -> None:

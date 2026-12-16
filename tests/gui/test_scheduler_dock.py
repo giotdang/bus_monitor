@@ -83,3 +83,29 @@ def test_not_connected_message(qapp: QApplication) -> None:
     dock = SchedulerDock()
     assert dock.selected_table() is None
     assert "Not connected" in dock._hint.text()
+
+
+def test_scheduler_dock_lists_only_lin_networks_and_switches_runtime(qapp: QApplication) -> None:
+    from bm_app.measurement import Measurement
+    from bm_core.network import BusKind, CanParams, ChannelRef, NetworkDef
+
+    from .support import sim_config, sim_network
+
+    can = NetworkDef(3, "Body_CAN", BusKind.CAN, ChannelRef("simulated", "vcan-0"), CanParams())
+    m = Measurement(sim_config(sim_network(1), can, sim_network(2, "virtual-1", name="Seat")))
+    m.prepare()
+    dock = SchedulerDock()
+    dock.set_measurement(m)
+    picker = dock.network_picker.combo
+    assert [picker.itemText(i) for i in range(picker.count())] == ["LIN1", "Seat"]
+    assert dock._runtime is m.runtime(1)
+    picker.setCurrentIndex(1)
+    assert dock._runtime is m.runtime(2)
+    dock.set_measurement(m)  # prepared again: the choice stays
+    assert dock._runtime is m.runtime(2)
+    only_can = Measurement(sim_config(can))
+    only_can.prepare()
+    dock.set_measurement(only_can)
+    assert dock._runtime is None
+    assert not picker.isEnabled()
+    assert "No LIN network" in dock.network_picker.hint.text()

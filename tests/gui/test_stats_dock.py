@@ -83,3 +83,35 @@ def test_reload_reaches_signals_and_fixed_mode(qapp: QApplication, tmp_path: Pat
     fixed = window.trace_dock._fixed
     assert fixed.top_signals(0)[0].name == "Lux_B"
     window.close()
+
+
+def test_stats_dock_shows_can_signals_from_dbc(qapp: QApplication) -> None:
+    from bm_app.measurement import Measurement
+    from bm_core.network import BusKind, CanParams, ChannelRef, NetworkDef
+    from bm_core.types import CanEvent, CanEventKind
+
+    from .support import sim_config, sim_network
+
+    dbc = str(SAMPLE.parent / "demo_body.dbc")
+    can = NetworkDef(
+        3, "Body_CAN", BusKind.CAN, ChannelRef("simulated", "vcan-0"), CanParams(), (dbc,)
+    )
+    m = Measurement(sim_config(sim_network(1), can))
+    m.prepare()
+    dock = StatsDock()
+    dock.set_measurement(m)
+    picker = dock.network_picker.combo
+    assert [picker.itemText(i) for i in range(picker.count())] == ["LIN1", "Body_CAN"]
+    picker.setCurrentIndex(1)
+    data = bytes([0x10, 0x27, 0x5A, 0x01, 0, 0, 0, 0])
+    events = [
+        CanEvent(1000, CanEventKind.FRAME, can_id=0x1A0, data=data, network=3),
+        CanEvent(2000, CanEventKind.ERROR_FRAME, network=3),
+        good(0x30, 3000, bytes([5, 0, 0])),  # LIN1: not this dock's network
+    ]
+    m.runtime(3).stats.update(events[:2])
+    dock.on_events(events)
+    names = [dock._table.item(r, 1).text() for r in range(dock._table.rowCount())]  # type: ignore[union-attr]
+    assert names == ["DoorState", "Speed", "Temp"]
+    assert dock._errors.text() == "1"
+    assert "Error frames: 1" in dock._error_detail.text()

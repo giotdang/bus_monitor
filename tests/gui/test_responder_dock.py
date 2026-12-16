@@ -156,3 +156,18 @@ def test_slave_cannot_simulate_master(qapp: QApplication) -> None:
     check_node(dock, runtime.ldf.master.name)
     assert "master" in dock._hint.text().lower()
     assert not runtime.responder.simulated_nodes
+
+
+def test_responder_dock_follows_selected_network(qapp: QApplication) -> None:
+    from bm_app.measurement import Measurement
+
+    from .support import sim_config, sim_network
+
+    m = Measurement(sim_config(sim_network(1), sim_network(2, "virtual-1", role=Role.SLAVE)))
+    m.prepare()
+    dock = ResponderDock()
+    dock.set_measurement(m)
+    assert dock._runtime is m.runtime(1)
+    dock.network_picker.combo.setCurrentIndex(1)
+    assert dock._runtime is m.runtime(2)
+    assert dock._nodes.count() > 0  # the LDF nodes of LIN2

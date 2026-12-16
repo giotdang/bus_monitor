@@ -57,7 +57,7 @@ from bm_core.responder import SlaveResponder
 from bm_core.scheduler import Scheduler
 from bm_core.stats import Stats
 from bm_core.trace_store import DEFAULT_CAPACITY, TraceStore
-from bm_core.types import BusEvent, LinConfig, LinEvent
+from bm_core.types import BusEvent, LinConfig
 
 BusFactory = Callable[[NetworkDef, LdfModel | None], Bus[Any, Any]]
 
@@ -113,7 +113,13 @@ class NetworkRuntime:
             self.cyclic = CyclicSender(
                 bus.send, scheduler_clock or MonotonicClock(), on_error=self._on_cyclic_error
             )
-        self.stats = Stats(baudrate)
+        if isinstance(definition.params, CanParams):
+            params_can = definition.params
+            self.stats = Stats.for_can(
+                params_can.bitrate, params_can.data_bitrate if params_can.fd else None
+            )
+        else:
+            self.stats = Stats(baudrate)
         self.dispatcher = EventDispatcher(bus, on_error=self._on_failure, network=definition.id)
         self._halted = False
 
@@ -293,7 +299,7 @@ class NetworkRuntime:
         offset = self.offset_us
         if offset:
             events = [dataclasses.replace(e, t_us=e.t_us + offset) for e in events]
-        self.stats.update(e for e in events if isinstance(e, LinEvent))
+        self.stats.update(events)
         return events
 
 

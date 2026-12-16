@@ -61,7 +61,6 @@ class MainWindow(QMainWindow):
     #: new events were taken from the measurement (GUI thread); docks connect to this
     events_drained = Signal(list)
     measurement_changed = Signal(object)  # Measurement | None
-    runtime_changed = Signal(object)  # NetworkRuntime | None: the LIN network the docks show
 
     def __init__(
         self,
@@ -102,14 +101,14 @@ class MainWindow(QMainWindow):
         self._wire_trace(self.trace_dock)
         self.scheduler_dock = SchedulerDock(self)
         self.docks["Scheduler"].setWidget(self.scheduler_dock)
-        self.runtime_changed.connect(self.scheduler_dock.set_runtime)
+        self.measurement_changed.connect(self.scheduler_dock.set_measurement)
         self.responder_dock = ResponderDock(self)
         self.docks["Responder"].setWidget(self.responder_dock)
-        self.runtime_changed.connect(self.responder_dock.set_runtime)
+        self.measurement_changed.connect(self.responder_dock.set_measurement)
         self.stats_dock = StatsDock(self)
         self.docks["Signals & statistics"].setWidget(self.stats_dock)
         self.events_drained.connect(self.stats_dock.on_events)
-        self.runtime_changed.connect(self.stats_dock.set_runtime)
+        self.measurement_changed.connect(self.stats_dock.set_measurement)
         self.setCentralWidget(None)  # type: ignore[arg-type]
         self._layout_docks()
 
@@ -294,15 +293,7 @@ class MainWindow(QMainWindow):
 
     def _announce_measurement(self) -> None:
         self.measurement_changed.emit(self._measurement)
-        self.runtime_changed.emit(self._docked_runtime())
         self._update_state()
-
-    def _docked_runtime(self) -> NetworkRuntime | None:
-        """The LIN network the Scheduler, Responder and Signals docks show (the first one)."""
-        if self._measurement is None:
-            return None
-        lin = self._measurement.lin_runtimes()
-        return lin[0] if lin else None
 
     def _running(self) -> bool:
         m = self._measurement
@@ -399,8 +390,7 @@ class MainWindow(QMainWindow):
             except NetworkSetupError as exc:
                 self._warn("Network setup", str(exc))
             self.measurement_changed.emit(m)
-            self.runtime_changed.emit(self._docked_runtime())
-        self._update_state()
+            self._update_state()
 
     def _capture(self) -> None:
         if self._measurement is not None:
