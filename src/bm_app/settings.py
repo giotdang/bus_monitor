@@ -1,4 +1,8 @@
-"""Remember the user's Connect choices between dialog openings and app runs (Qt-free).
+"""Remember the user's choices between app runs (Qt-free).
+
+Sections: ``connect`` (the single LIN connection of older versions, used to
+build ``LIN1`` on the first run), ``last_config`` and ``recent`` (configuration
+files, newest first).
 
 Stored as JSON in the user's config folder:
 
@@ -28,6 +32,7 @@ ENV_DIR = "LIN_MONITOR_CONFIG_DIR"
 DEFAULT_BAUDRATE = 19200
 MIN_BAUDRATE = 1000
 MAX_BAUDRATE = 20000
+MAX_RECENT = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +109,42 @@ def save_connect_settings(settings: ConnectSettings, path: Path | None = None) -
     path = path or settings_path()
     data = _read_all(path)
     data["connect"] = settings.to_json()
+    return _write_all(path, data)
+
+
+def load_last_config(path: Path | None = None) -> str | None:
+    """The configuration file open when the app last saved or opened one (CFG-06)."""
+    value = _read_all(path or settings_path()).get("last_config")
+    return value if isinstance(value, str) and value else None
+
+
+def load_recent(path: Path | None = None) -> list[str]:
+    """Recently used configuration files, newest first (at most ``MAX_RECENT``)."""
+    value = _read_all(path or settings_path()).get("recent")
+    if not isinstance(value, list):
+        return []
+    return [v for v in value if isinstance(v, str) and v][:MAX_RECENT]
+
+
+def remember_config(config_file: str | Path, path: Path | None = None) -> bool:
+    """Put ``config_file`` first in Recent (no duplicates) and make it the last config."""
+    path = path or settings_path()
+    data = _read_all(path)
+    name = str(config_file)
+    recent = [name] + [r for r in load_recent(path) if r != name]
+    data["recent"] = recent[:MAX_RECENT]
+    data["last_config"] = name
+    return _write_all(path, data)
+
+
+def forget_last_config(path: Path | None = None) -> bool:
+    path = path or settings_path()
+    data = _read_all(path)
+    data.pop("last_config", None)
+    return _write_all(path, data)
+
+
+def _write_all(path: Path, data: dict[str, Any]) -> bool:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")

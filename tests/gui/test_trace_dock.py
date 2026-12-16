@@ -6,12 +6,13 @@ import pytest
 from PySide6.QtCore import QModelIndex, Qt
 from PySide6.QtWidgets import QApplication
 
-from bm_app.connection import ConnectionRequest, open_measurement
 from bm_core.bus import ChannelInfo
 from bm_core.ldf import LdfModel
-from bm_core.types import ChecksumModel, Direction, EventKind, LinEvent, LinVersion, Role
+from bm_core.types import ChecksumModel, Direction, EventKind, LinEvent, Role
 from bm_gui.trace_dock import FIXED, SCROLL, TraceDock
 from bm_gui.trace_models import HTML_ROLE
+
+from .support import sim_measurement
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
@@ -19,9 +20,7 @@ SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
 
 @pytest.fixture
 def dock(qapp: QApplication) -> TraceDock:
-    measurement = open_measurement(
-        ConnectionRequest(SIM, Role.MASTER, 19200, LinVersion.V2_2, SAMPLE)
-    )
+    measurement = sim_measurement(Role.MASTER)
     dock = TraceDock()
     dock.set_measurement(measurement)
     return dock

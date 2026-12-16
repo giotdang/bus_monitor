@@ -1,19 +1,45 @@
-"""Main window: toolbar, status bar and the dock layout (docks are filled in later tasks)."""
+"""Main window: toolbar, menus, status bar and the dock layout.
+
+Works like a CANoe measurement: the open configuration (a :class:`Workspace`)
+is prepared without claiming any channel, so the docks can be edited; Start
+claims and activates the channels of the Active networks, Stop releases them.
+"""
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import dataclasses
+import functools
+from collections.abc import Callable
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QDockWidget, QLabel, QMainWindow, QMessageBox, QWidget
+from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
+from PySide6.QtWidgets import (
+    QDockWidget,
+    QFileDialog,
+    QLabel,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QWidget,
+)
 
-from bm_app.connection import ConnectionSetupError, open_measurement, settings_from_request
-from bm_app.measurement import Measurement, MeasurementState, NetworkRuntime, NetworkState
-from bm_app.settings import load_connect_settings, save_connect_settings
-from bm_core.bus import ChannelInfo
+from bm_app.measurement import (
+    BusFactory,
+    ConnectReport,
+    Measurement,
+    MeasurementState,
+    NetworkRuntime,
+    NetworkState,
+)
+from bm_app.registry import NetworkSetupError, ScanResult, create_bus_for_network, scan_channels
+from bm_app.settings import load_recent
+from bm_app.workspace import CONFIG_SUFFIX, Workspace
+from bm_core.config import ConfigError, MeasurementConfig
 from bm_core.types import BusEvent, Role
-from bm_gui.connect_dialog import ConnectDialog
+from bm_gui.network_setup import NetworkSetupDialog
 from bm_gui.responder_dock import ResponderDock
 from bm_gui.scheduler_dock import SchedulerDock
 from bm_gui.stats_dock import StatsDock
@@ -21,40 +47,35 @@ from bm_gui.trace_dock import TraceDock
 
 DRAIN_INTERVAL_MS = 50
 DOCK_TITLES = ("Trace", "Scheduler", "Responder", "Signals && statistics")
+FILE_FILTER = f"Bus Monitor configuration (*{CONFIG_SUFFIX})"
+OPEN_FILTER = f"{FILE_FILTER};;LIN Monitor project, version 1 (*.json *.lmproj);;All files (*)"
 
 
 class MainWindow(QMainWindow):
-    #: new events were taken from the session (GUI thread); docks connect to this
+    #: new events were taken from the measurement (GUI thread); docks connect to this
     events_drained = Signal(list)
     measurement_changed = Signal(object)  # Measurement | None
     runtime_changed = Signal(object)  # NetworkRuntime | None: the LIN network the docks show
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        workspace: Workspace | None = None,
+        *,
+        bus_factory: BusFactory = create_bus_for_network,
+        scan: Callable[[], ScanResult] = scan_channels,
+    ) -> None:
         super().__init__()
-        self.setWindowTitle("Bus Monitor")
         self.resize(1280, 800)
+        self._bus_factory = bus_factory
+        self._scan = scan
+        self.startup_warning: str | None = None
+        if workspace is None:
+            workspace, self.startup_warning = Workspace.startup()
+        self.workspace = workspace
         self._measurement: Measurement | None = None
-        self._channel: ChannelInfo | None = None
 
-        self.connect_action = QAction("Connect…", self)
-        self.disconnect_action = QAction("Disconnect", self)
-        self.start_action = QAction("Start", self)
-        self.stop_action = QAction("Stop", self)
-        toolbar = self.addToolBar("Main")
-        toolbar.setMovable(False)
-        for action in (
-            self.connect_action,
-            self.disconnect_action,
-            self.start_action,
-            self.stop_action,
-        ):
-            toolbar.addAction(action)
-        self.connect_action.triggered.connect(self.show_connect_dialog)
-        self.disconnect_action.triggered.connect(self.disconnect)
-        self.start_action.triggered.connect(self.start_measurement)
-        self.stop_action.triggered.connect(self.stop_measurement)
-
-        self._status = QLabel("Not connected")
+        self._build_actions()
+        self._status = QLabel("")
         self.statusBar().addWidget(self._status, 1)
 
         self.docks: dict[str, QDockWidget] = {}
@@ -85,7 +106,56 @@ class MainWindow(QMainWindow):
         self._timer = QTimer(self)
         self._timer.setInterval(DRAIN_INTERVAL_MS)
         self._timer.timeout.connect(self.drain)
-        self._update_state()
+        self._load_workspace()
+
+    def _build_actions(self) -> None:
+        self.network_setup_action = QAction("Network setup…", self)
+        self.start_action = QAction("Start", self)
+        self.stop_action = QAction("Stop", self)
+        self.open_action = QAction("Open…", self)
+        self.save_action = QAction("Save", self)
+        self.save_as_action = QAction("Save as…", self)
+        self.start_action.setShortcut(QKeySequence(Qt.Key.Key_F9))
+        self.stop_action.setShortcuts(
+            [QKeySequence(Qt.Key.Key_F10), QKeySequence(Qt.Key.Key_Escape)]
+        )
+        self.open_action.setShortcut(QKeySequence.StandardKey.Open)
+        self.save_action.setShortcut(QKeySequence.StandardKey.Save)
+        self.start_action.setToolTip("Start the measurement on every Active network (F9)")
+        self.stop_action.setToolTip("Stop the measurement and release the channels (F10, Esc)")
+        self.network_setup_action.triggered.connect(self.open_network_setup)
+        self.start_action.triggered.connect(self.start_measurement)
+        self.stop_action.triggered.connect(self.stop_measurement)
+        self.open_action.triggered.connect(self.open_file)
+        self.save_action.triggered.connect(self.save)
+        self.save_as_action.triggered.connect(self.save_as)
+
+        toolbar = self.addToolBar("Main")
+        toolbar.setObjectName("Main toolbar")
+        toolbar.setMovable(False)
+        for action in (
+            self.network_setup_action,
+            self.start_action,
+            self.stop_action,
+            self.open_action,
+            self.save_action,
+        ):
+            toolbar.addAction(action)
+
+        file_menu = self.menuBar().addMenu("&File")
+        file_menu.addAction(self.open_action)
+        self.recent_menu = QMenu("Recent", self)
+        self.recent_menu.aboutToShow.connect(self._fill_recent)
+        file_menu.addMenu(self.recent_menu)
+        file_menu.addSeparator()
+        file_menu.addAction(self.save_action)
+        file_menu.addAction(self.save_as_action)
+        file_menu.addSeparator()
+        file_menu.addAction("Exit", self.close)
+        measurement_menu = self.menuBar().addMenu("&Measurement")
+        measurement_menu.addAction(self.network_setup_action)
+        measurement_menu.addAction(self.start_action)
+        measurement_menu.addAction(self.stop_action)
 
     def _layout_docks(self) -> None:
         """Trace and Scheduler on top, Responder and Signals & statistics below."""
@@ -104,80 +174,71 @@ class MainWindow(QMainWindow):
     def measurement(self) -> Measurement | None:
         return self._measurement
 
-    def set_measurement(
-        self, measurement: Measurement | None, channel: ChannelInfo | None = None
-    ) -> None:
-        """Replace the current measurement; the old one is disconnected (channels released).
-
-        The switch happens even if releasing fails (the error is shown), so the
-        window never keeps a half-closed measurement.
-        """
+    def _load_workspace(self) -> None:
+        """Build a measurement for the workspace's configuration (no channel is claimed)."""
         old, self._measurement = self._measurement, None
-        self._channel = None
         if old is not None:
             self._timer.stop()
-            try:
+            with contextlib.suppress(Exception):  # Stop already released; never block a switch
                 old.disconnect()
-            except Exception as exc:  # the hardware is released anyway, tell the user
-                if measurement is not None or self.isVisible():
-                    QMessageBox.warning(self, "Disconnect", f"Error while releasing: {exc}")
+        measurement = Measurement(self.workspace.config, bus_factory=self._bus_factory)
+        try:
+            measurement.prepare()
+        except NetworkSetupError as exc:  # e.g. two networks on one channel
+            self._warn("Network setup", str(exc))
         self._measurement = measurement
-        self._channel = channel if measurement is not None else None
-        self.measurement_changed.emit(measurement)
+        self._restore_window_state(self.workspace.config.window_state)
+        self._announce_measurement()
+
+    def _announce_measurement(self) -> None:
+        self.measurement_changed.emit(self._measurement)
         self.runtime_changed.emit(self._docked_runtime())
         self._update_state()
 
     def _docked_runtime(self) -> NetworkRuntime | None:
-        """The LIN network the Scheduler, Responder and Signals docks show (phase 1: the first)."""
+        """The LIN network the Scheduler, Responder and Signals docks show (the first one)."""
         if self._measurement is None:
             return None
         lin = self._measurement.lin_runtimes()
         return lin[0] if lin else None
 
-    def disconnect(self) -> None:  # type: ignore[override]
-        """Stop and release every channel; Connect can be used again right away."""
-        if self._measurement is not None:
-            self.drain()
-        self.set_measurement(None)
-
-    def show_connect_dialog(self) -> None:
-        dialog = ConnectDialog(self, settings=load_connect_settings(), connected=self._channel)
-        if dialog.exec() != ConnectDialog.DialogCode.Accepted:
-            return
-        request = dialog.request()
-        if request is None:
-            return
-        save_connect_settings(settings_from_request(request))
-        self.set_measurement(None)  # release the current channels before claiming new ones
-        try:
-            self.set_measurement(open_measurement(request), request.channel)
-        except ConnectionSetupError as exc:
-            QMessageBox.warning(self, "Connect", str(exc))
+    def _running(self) -> bool:
+        m = self._measurement
+        return m is not None and m.state is MeasurementState.RUNNING
 
     def start_measurement(self) -> None:
-        if self._measurement is None:
+        m = self._measurement
+        if m is None or self._running():
             return
         try:
-            report = self._measurement.start()
+            report = m.start()
         except Exception as exc:  # backend errors are shown, not raised into the event loop
-            QMessageBox.critical(self, "Start", str(exc))
-        else:
-            self._timer.start()
-            if report.failed:
-                QMessageBox.warning(self, "Start", "\n".join(report.failed.values()))
+            self._update_state()
+            self._critical("Start", str(exc))
+            return
+        self._timer.start()
         self._update_state()
+        if report.failed or report.warnings:
+            self._warn("Start", self._report_text(report))
 
     def stop_measurement(self) -> None:
-        if self._measurement is None:
+        m = self._measurement
+        if m is None:
             return
         self._timer.stop()
         self.drain()  # pick up what is left
         try:
-            self._measurement.stop()  # the channels stay claimed until Disconnect
+            m.stop()  # releases every channel
         except Exception as exc:
-            QMessageBox.warning(self, "Stop", str(exc))
+            self._warn("Stop", str(exc))
         self.drain()
         self._update_state()
+
+    def _report_text(self, report: ConnectReport) -> str:
+        names = {n.id: n.name for n in self.workspace.config.networks}
+        lines = [f"{names.get(nid, nid)}: {msg}" for nid, msg in report.failed.items()]
+        lines += [msg for msg in report.warnings.values()]
+        return "\n".join(lines)
 
     def drain(self) -> list[BusEvent]:
         measurement = self._measurement
@@ -200,17 +261,160 @@ class MainWindow(QMainWindow):
             self._update_state()
         return events
 
+    # ------------------------------------------------------------ configuration
+
+    def open_network_setup(self) -> None:
+        self._capture()
+        dialog = NetworkSetupDialog(
+            self.workspace.config, running=self._running(), scan=self._scan, parent=self
+        )
+        if dialog.exec() == NetworkSetupDialog.DialogCode.Accepted:
+            self.apply_config(dialog.result_config())
+
+    def apply_config(self, config: MeasurementConfig) -> None:
+        """Use an edited configuration. While running only database files (and names) can
+        have changed: they are reloaded on the running networks (NET-11). When stopped,
+        the networks are prepared again."""
+        old = self.workspace.config
+        if config == old:
+            return
+        self.workspace.replace_config(config)
+        m = self._measurement
+        if m is None:
+            return
+        if self._running():
+            m.config = dataclasses.replace(m.config, networks=config.networks)
+            for net in config.networks:
+                runtime = m.networks.get(net.id)
+                if runtime is None:
+                    continue
+                if runtime.definition.databases != net.databases:
+                    m.set_network_databases(net.id, net.databases)
+                runtime.definition = dataclasses.replace(runtime.definition, name=net.name)
+        else:
+            try:
+                m.prepare(config)
+            except NetworkSetupError as exc:
+                self._warn("Network setup", str(exc))
+            self.measurement_changed.emit(m)
+            self.runtime_changed.emit(self._docked_runtime())
+        self._update_state()
+
+    def _capture(self) -> None:
+        if self._measurement is not None:
+            self.workspace.capture(self._measurement)
+        self._update_title()
+
+    def confirm_discard(self) -> bool:
+        """Ask Save / Discard / Cancel when there are unsaved changes (CFG-07)."""
+        self._capture()
+        if not self.workspace.dirty:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Unsaved changes",
+            "The configuration has unsaved changes. Save them?",
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def open_file(self) -> None:
+        if not self.confirm_discard():
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Open configuration", "", OPEN_FILTER)
+        if path:
+            self.open_path(path, confirmed=True)
+
+    def open_path(self, path: str | Path, *, confirmed: bool = False) -> bool:
+        if not confirmed and not self.confirm_discard():
+            return False
+        try:
+            workspace = Workspace.open(path)
+        except ConfigError as exc:
+            self._warn("Open", str(exc))
+            return False
+        self.stop_measurement()
+        self.workspace = workspace
+        if self._measurement is not None:
+            self._measurement.clear()
+        self._load_workspace()
+        return True
+
+    def save(self) -> bool:
+        if self.workspace.path is None:
+            return self.save_as()
+        return self._save_to(self.workspace.path)
+
+    def save_as(self) -> bool:
+        path, _ = QFileDialog.getSaveFileName(self, "Save configuration", "", FILE_FILTER)
+        if not path:
+            return False
+        target = Path(path)
+        if target.suffix.lower() != CONFIG_SUFFIX:
+            target = target.with_suffix(CONFIG_SUFFIX)
+        return self._save_to(target)
+
+    def _save_to(self, path: Path) -> bool:
+        self._capture()
+        state = base64.b64encode(bytes(self.saveState().data())).decode("ascii")
+        self.workspace.replace_config(
+            dataclasses.replace(self.workspace.config, window_state=state)
+        )
+        try:
+            self.workspace.save_as(path)
+        except OSError as exc:
+            self._warn("Save", f"Cannot save {path}: {exc}")
+            return False
+        self._update_title()
+        return True
+
+    def _restore_window_state(self, state: str | None) -> None:
+        if not state:
+            return
+        with contextlib.suppress(ValueError):
+            self.restoreState(QByteArray(base64.b64decode(state.encode("ascii"))))
+
+    def _fill_recent(self) -> None:
+        self.recent_menu.clear()
+        recent = load_recent()
+        if not recent:
+            self.recent_menu.addAction("(empty)").setEnabled(False)
+        for path in recent:
+            self.recent_menu.addAction(path, functools.partial(self.open_path, path))
+
+    # ------------------------------------------------------------ messages
+
+    def _warn(self, title: str, text: str) -> None:
+        QMessageBox.warning(self, title, text)
+
+    def _critical(self, title: str, text: str) -> None:
+        QMessageBox.critical(self, title, text)
+
+    def show_startup_warning(self) -> None:
+        if self.startup_warning:
+            self._warn("Open", self.startup_warning)
+            self.startup_warning = None
+
     # ------------------------------------------------------------ state
 
+    def _update_title(self) -> None:
+        self.setWindowTitle(self.workspace.title())
+
     def _update_state(self) -> None:
-        measurement = self._measurement
-        running = measurement is not None and measurement.state is MeasurementState.RUNNING
-        self.start_action.setEnabled(measurement is not None and not running)
+        running = self._running()
+        has_networks = bool(self._measurement is not None and self._measurement.networks)
+        self.start_action.setEnabled(has_networks and not running)
         self.stop_action.setEnabled(running)
-        self.connect_action.setEnabled(not running)
-        self.disconnect_action.setEnabled(measurement is not None)
+        self.open_action.setEnabled(not running)
+        self.recent_menu.setEnabled(not running)
+        self._update_title()
+        measurement = self._measurement
         if measurement is None or not measurement.networks:
-            self._status.setText("Not connected")
+            self._status.setText("No active network: open Network setup")
             return
         self._status.setText(
             " | ".join(self._network_status(r) for r in measurement.networks.values())
@@ -218,25 +422,25 @@ class MainWindow(QMainWindow):
 
     def _network_status(self, runtime: NetworkRuntime) -> str:
         state = {
-            NetworkState.DISCONNECTED: "Not connected",
+            NetworkState.DISCONNECTED: "Stopped",
             NetworkState.CONNECTED: "Stopped",
             NetworkState.RUNNING: "Running",
             NetworkState.ERROR: f"Error: {runtime.last_error}",
         }[runtime.state]
-        parts = [state]
+        parts = [runtime.name, state]
         lin = runtime.lin_config
         if lin is not None:
             parts.append("Master" if lin.role is Role.MASTER else "Slave")
             parts.append(f"{lin.baudrate} bit/s")
-        if (
-            self._channel is not None
-            and len(self._measurement.networks if self._measurement else ()) == 1
-        ):
-            parts.append(self._channel.device)
-        elif runtime.definition.channel is not None:
-            parts.append(runtime.name)
         return " · ".join(parts)
 
-    def closeEvent(self, event: object) -> None:
-        self.set_measurement(None)
-        super().closeEvent(event)  # type: ignore[arg-type]
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if not self.confirm_discard():
+            event.ignore()
+            return
+        self._timer.stop()
+        m, self._measurement = self._measurement, None
+        if m is not None:
+            with contextlib.suppress(Exception):  # releasing must never keep the app open
+                m.disconnect()
+        super().closeEvent(event)

@@ -5,20 +5,19 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QComboBox
 
-from bm_app.connection import ConnectionRequest, open_measurement
 from bm_app.measurement import NetworkRuntime
 from bm_core.bus import ChannelInfo
-from bm_core.types import Fault, LinVersion, Role
+from bm_core.types import Fault, Role
 from bm_gui.responder_dock import ResponderDock, parse_hex_bytes, parse_value
+
+from .support import sim_measurement
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
 
 
 def make(role: Role = Role.MASTER) -> tuple[ResponderDock, NetworkRuntime]:
-    runtime = open_measurement(
-        ConnectionRequest(SIM, role, 19200, LinVersion.V2_2, SAMPLE)
-    ).runtime(1)
+    runtime = sim_measurement(role).runtime(1)
     dock = ResponderDock()
     dock.set_runtime(runtime)
     return dock, runtime

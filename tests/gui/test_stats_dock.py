@@ -4,11 +4,12 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from bm_app.connection import ConnectionRequest, open_measurement
 from bm_core.bus import ChannelInfo
-from bm_core.types import ChecksumModel, Direction, EventKind, LinEvent, LinVersion, Role
+from bm_core.types import ChecksumModel, Direction, EventKind, LinEvent, Role
 from bm_gui.main_window import MainWindow
 from bm_gui.stats_dock import StatsDock
+
+from .support import sim_measurement, sim_workspace
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
@@ -22,9 +23,7 @@ def good(frame_id: int, t_us: int, data: bytes) -> LinEvent:
 
 
 def test_shows_stats_and_signal_values(qapp: QApplication) -> None:
-    measurement = open_measurement(
-        ConnectionRequest(SIM, Role.MASTER, 19200, LinVersion.V2_2, SAMPLE)
-    )
+    measurement = sim_measurement(Role.MASTER)
     runtime = measurement.runtime(1)
     dock = StatsDock()
     dock.set_runtime(runtime)
@@ -47,11 +46,9 @@ def test_shows_stats_and_signal_values(qapp: QApplication) -> None:
 
 
 def test_trace_clear_also_clears_statistics(qapp: QApplication) -> None:
-    window = MainWindow()
-    measurement = open_measurement(
-        ConnectionRequest(SIM, Role.MASTER, 19200, LinVersion.V2_2, SAMPLE)
-    )
-    window.set_measurement(measurement)
+    window = MainWindow(sim_workspace())
+    measurement = window.measurement
+    assert measurement is not None
     events = [good(0x30, 10_000, bytes([5, 0, 0]))]
     measurement.trace.extend(events)
     measurement.runtime(1).stats.update(events)
@@ -70,11 +67,9 @@ def test_reload_reaches_signals_and_fixed_mode(qapp: QApplication, tmp_path: Pat
     renamed.write_text(
         re.sub(r"\bLight_Lux\b", "Lux_B", SAMPLE.read_text(encoding="utf-8")), encoding="utf-8"
     )
-    window = MainWindow()
-    measurement = open_measurement(
-        ConnectionRequest(SIM, Role.MASTER, 19200, LinVersion.V2_2, SAMPLE)
-    )
-    window.set_measurement(measurement)
+    window = MainWindow(sim_workspace())
+    measurement = window.measurement
+    assert measurement is not None
     measurement.set_network_databases(1, (str(renamed),))
     events = [good(0x30, 10_000, bytes([5, 0, 0]))]
     measurement.trace.extend(events)
