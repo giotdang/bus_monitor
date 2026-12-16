@@ -7,11 +7,16 @@ network and the trace they share.
 
 Rules (see the multi-network design):
 
-- Connect opens every enabled network; one that fails is reported and left
-  out, the others stay connected (MEA-01).
-- Start activates every connected network; Stop only deactivates (the app
-  keeps the channels); Disconnect releases every channel even when a step
-  fails (MEA-02..04).
+- Works like a CANoe measurement (phase 4): ``prepare`` builds the runtime of
+  every Active network (``NetworkDef.enabled``) and loads its databases without
+  claiming any channel, so the docks can be edited while stopped. Start claims
+  and activates the channels; a network that cannot open is reported and left
+  in ERROR, the others run (MEA-01, MEA-02). Stop stops every network and
+  releases its channel, every step running even when an earlier one fails
+  (MEA-03, MEA-04). The runtimes stay, so edits made while stopped apply at the
+  next Start.
+- ``connect``/``disconnect`` remain for the headless runner and tests: claim
+  the channels without starting, and stop plus forget every runtime.
 - A failure while running stops only that network and leaves an error event
   in the trace; the measurement keeps running (MEA-05).
 - Each bus counts time from its own start. Start records, per network, how far
@@ -247,7 +252,9 @@ class NetworkRuntime:
             self._state = NetworkState.ERROR
 
     def close(self) -> None:
-        """Stop and release the channel completely (Disconnect), even when stopping fails."""
+        """Stop and release the channel completely, even when stopping fails.
+
+        A network in ERROR stays in ERROR (shown until the next Start)."""
         with self._lock:
             try:
                 self.stop()
@@ -255,7 +262,8 @@ class NetworkRuntime:
                 try:
                     self.bus.close()
                 finally:
-                    self._state = NetworkState.DISCONNECTED
+                    if self._state is not NetworkState.ERROR:
+                        self._state = NetworkState.DISCONNECTED
 
     def send(self, tx: CanTx) -> None:
         """Send one CAN frame now (CAN networks only); errors go to the caller."""
@@ -293,8 +301,8 @@ class NetworkRuntime:
 
 
 class MeasurementState(Enum):
-    IDLE = 1  # nothing connected
-    CONNECTED = 2
+    IDLE = 1  # not prepared: no runtimes
+    STOPPED = 2  # runtimes built; channels released (or only claimed, via connect())
     RUNNING = 3
 
 
@@ -328,6 +336,7 @@ class Measurement:
         self._scheduler_clock = scheduler_clock
         self._state = MeasurementState.IDLE
         self._lock = threading.RLock()
+        self._prepare_failed: dict[int, str] = {}
 
     @property
     def state(self) -> MeasurementState:
@@ -394,58 +403,87 @@ class Measurement:
                 runtime.definition = dataclasses.replace(runtime.definition, databases=databases)
         return self.reload_databases(network_id)
 
-    # ------------------------------------------------------------ connect
+    # ------------------------------------------------------------ prepare
 
-    def connect(self) -> ConnectReport:
-        """Claim the channel of every enabled network; failures are reported, not raised.
+    def prepare(self, config: MeasurementConfig | None = None) -> ConnectReport:
+        """Build the runtime of every Active network without claiming any channel.
 
-        Configuration problems (two networks on one channel, ...) refuse the whole
-        connect with :class:`NetworkSetupError`.
+        Databases are loaded and the saved LIN setup restored here. A network whose
+        setup fails (no backend, first LDF broken) is reported in ``failed``; the
+        others are built. Called again (e.g. with a changed ``config``), it rebuilds
+        every runtime. Configuration problems (two networks on one channel, ...)
+        refuse the whole call with :class:`NetworkSetupError`.
         """
         with self._lock:
-            if self._state is not MeasurementState.IDLE:
-                return ConnectReport()
+            if self._state is MeasurementState.RUNNING:
+                raise NetworkSetupError("Stop the measurement to change the networks")
+            if config is not None:
+                self.config = config
             issues = validate_networks(self.config.networks)
             if issues:
                 raise NetworkSetupError("\n".join(i.message for i in issues))
+            self._drop_runtimes()
             failed: dict[int, str] = {}
             warnings: dict[int, str] = {}
             for net in self.config.networks:
                 if not net.enabled:
                     continue
                 try:
-                    runtime = self._open_network(net)
+                    runtime = self._build_network(net)
                 except Exception as exc:
                     failed[net.id] = str(exc) or type(exc).__name__
-                else:
-                    self.networks[net.id] = runtime
-                    notes = [f"{net.name}: {issue}" for issue in runtime.database.issues]
-                    try:
-                        self._apply_lin_state(runtime)
-                    except Exception as exc:  # a stale setup must not leak the claimed channels
-                        notes.append(f"{net.name}: setup not restored: {exc}")
-                    if notes:
-                        warnings[net.id] = "\n".join(notes)
-            if self.networks:
-                self._state = MeasurementState.CONNECTED
+                    continue
+                self.networks[net.id] = runtime
+                notes = [f"{net.name}: {issue}" for issue in runtime.database.issues]
+                try:
+                    self._apply_lin_state(runtime)
+                except Exception as exc:
+                    notes.append(f"{net.name}: setup not restored: {exc}")
+                if notes:
+                    warnings[net.id] = "\n".join(notes)
+            self._prepare_failed = dict(failed)
+            self._state = MeasurementState.STOPPED
             return ConnectReport(failed, warnings)
 
-    def _open_network(self, net: NetworkDef) -> NetworkRuntime:
+    def _drop_runtimes(self) -> None:
+        for runtime in self.networks.values():
+            with contextlib.suppress(Exception):  # already released by stop()
+                runtime.close()
+        self.networks = {}
+
+    def connect(self) -> ConnectReport:
+        """Prepare (if needed) and claim every channel without starting (headless runner).
+
+        A network that cannot be opened is reported and dropped; the others stay claimed.
+        """
+        with self._lock:
+            if self._state is MeasurementState.RUNNING:
+                return ConnectReport()
+            if self._state is MeasurementState.IDLE:
+                prepared = self.prepare()
+            else:
+                prepared = ConnectReport(dict(self._prepare_failed))
+            failed = dict(prepared.failed)
+            for nid, runtime in list(self.networks.items()):
+                try:
+                    runtime.open()
+                except Exception as exc:
+                    failed[nid] = str(exc) or type(exc).__name__
+                    with contextlib.suppress(Exception):
+                        runtime.bus.close()
+                    del self.networks[nid]
+            return ConnectReport(failed, dict(prepared.warnings))
+
+    def _build_network(self, net: NetworkDef) -> NetworkRuntime:
         first = _load_first_ldf(net) if net.kind is BusKind.LIN else None
         ldf = first.model() if first is not None else None
         database = load_network_database(
             net, preloaded={first.source: first} if first is not None else None
         )
         bus = self._bus_factory(net, ldf)
-        runtime = NetworkRuntime(
+        return NetworkRuntime(
             net, bus, ldf, database=database, scheduler_clock=self._scheduler_clock
         )
-        try:
-            runtime.open()
-        except BaseException:
-            bus.close()
-            raise
-        return runtime
 
     def _apply_lin_state(self, runtime: NetworkRuntime) -> None:
         state = self.config.lin_state.get(runtime.id)
@@ -462,45 +500,48 @@ class Measurement:
     # ------------------------------------------------------------ run
 
     def start(self, *, clear: bool = True) -> ConnectReport:
-        """Start every connected network. A network that fails to start is reported and
-        left in ERROR; the others run. Raises only when no network could start."""
+        """Claim and activate the channel of every prepared network (prepares first if needed).
+
+        ``failed`` holds the networks that could not be set up or opened; those are left
+        in ERROR (retried at the next Start) and the others run. Raises only when no
+        network could start.
+        """
         with self._lock:
             if self._state is MeasurementState.RUNNING:
                 return ConnectReport()
+            warnings: dict[int, str] = {}
+            if self._state is MeasurementState.IDLE:
+                warnings = dict(self.prepare().warnings)
+            failed = dict(self._prepare_failed)
             if not self.networks:
-                raise NetworkSetupError("No network is connected")
+                detail = "\n".join(failed.values())
+                raise NetworkSetupError(detail or "No network is active")
             if clear:
                 self.trace.clear()
             t0 = self._clock_ns()
-            failed: dict[int, str] = {}
             first_error: Exception | None = None
+            started = 0
             for runtime in self.networks.values():
                 try:
                     runtime.start(clear=clear, t0_ns=t0, clock_ns=self._clock_ns)
                 except Exception as exc:
                     failed[runtime.id] = str(exc) or type(exc).__name__
                     first_error = first_error or exc
-            if len(failed) == len(self.networks) and first_error is not None:
+                    with contextlib.suppress(Exception):  # do not keep a half-open channel
+                        runtime.close()
+                else:
+                    started += 1
+            if started == 0 and first_error is not None:
                 raise first_error
             self._state = MeasurementState.RUNNING
-            return ConnectReport(failed)
+            return ConnectReport(failed, warnings)
 
     def stop(self) -> None:
-        """Stop every network (channels stay claimed); the first error is raised at the end."""
-        with self._lock:
-            first_error: Exception | None = None
-            for runtime in self.networks.values():
-                try:
-                    runtime.stop()
-                except Exception as exc:
-                    first_error = first_error or exc
-            if self.networks:
-                self._state = MeasurementState.CONNECTED
-            if first_error is not None:
-                raise first_error
+        """Stop every network and release its channel; the runtimes stay for editing.
 
-    def disconnect(self) -> None:
-        """Release every channel, even when stopping fails; the first error is raised."""
+        Every step runs for every network even when one fails; the first error is
+        raised at the end.
+        """
         with self._lock:
             first_error: Exception | None = None
             for runtime in self.networks.values():
@@ -508,10 +549,20 @@ class Measurement:
                     runtime.close()
                 except Exception as exc:
                     first_error = first_error or exc
-            self.networks = {}
-            self._state = MeasurementState.IDLE
+            if self._state is not MeasurementState.IDLE:
+                self._state = MeasurementState.STOPPED
             if first_error is not None:
                 raise first_error
+
+    def disconnect(self) -> None:
+        """Stop, release every channel and forget the runtimes; the first error is raised."""
+        with self._lock:
+            try:
+                self.stop()
+            finally:
+                self.networks = {}
+                self._prepare_failed = {}
+                self._state = MeasurementState.IDLE
 
     # ------------------------------------------------------------ GUI side
 

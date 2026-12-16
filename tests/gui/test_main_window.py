@@ -55,7 +55,7 @@ def test_connect_start_stop(qapp: QApplication) -> None:
     assert not window.connect_action.isEnabled()
     assert "Running" in window._status.text()
     window.stop_measurement()
-    assert window.measurement.state.name == "CONNECTED"
+    assert window.measurement.state.name == "STOPPED"
     assert window.start_action.isEnabled()
     window.close()
 
@@ -143,7 +143,7 @@ def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QAppli
         window.start_measurement()
         assert api.port is not None
         window.stop_measurement()
-        assert api.port is not None  # Stop keeps the channel; Start again right away
+        assert api.port is None  # Stop releases the channel (CANoe-style, phase 4)
         assert not api.activated
         window.start_measurement()
         window.stop_measurement()
