@@ -26,7 +26,7 @@ import contextlib
 import dataclasses
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import PurePath
@@ -297,9 +297,12 @@ class Measurement:
 
     # ------------------------------------------------------------ databases
 
-    def databases(self) -> dict[int, SignalDatabase]:
-        """The decoding database of every connected network, by network id."""
-        return {nid: runtime.database for nid, runtime in self.networks.items()}
+    def databases(self) -> Mapping[int, SignalDatabase]:
+        """The decoding database of every connected network, by network id.
+
+        A live view: a reload or a new connect shows up without asking again.
+        """
+        return _DatabaseView(self.networks)
 
     def reload_databases(self, network_id: int) -> list[DatabaseIssue]:
         """Read the network's database files again, in the configured order (DB-04).
@@ -491,3 +494,17 @@ def _load_first_ldf(net: NetworkDef) -> LdfDatabase | None:
                 f"{net.name}: cannot load LDF {path}: {exc.issue.message}"
             ) from exc
     return None
+
+
+class _DatabaseView(Mapping[int, SignalDatabase]):
+    def __init__(self, networks: dict[int, NetworkRuntime]) -> None:
+        self._networks = networks
+
+    def __getitem__(self, network_id: int) -> SignalDatabase:
+        return self._networks[network_id].database
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(dict(self._networks))
+
+    def __len__(self) -> int:
+        return len(self._networks)

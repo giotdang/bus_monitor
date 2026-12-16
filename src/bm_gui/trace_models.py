@@ -14,6 +14,7 @@ from PySide6.QtCore import QAbstractItemModel, QModelIndex, QObject, QPersistent
 from PySide6.QtGui import QBrush, QColor, QFont
 
 from bm_app.trace_presenter import (
+    DatabaseMap,
     FixedRow,
     FixedTable,
     RowText,
@@ -21,12 +22,13 @@ from bm_app.trace_presenter import (
     decode_row,
     describe_row,
     format_cycle,
+    frame_name,
     id_matcher,
     row_matcher,
     summarize,
 )
 from bm_core.codec import DecodedSignal
-from bm_core.ldf.model import LdfModel
+from bm_core.db import FrameKey, SignalDatabase
 from bm_core.trace_store import TraceStore, TraceView
 from bm_core.types import BusEvent
 
@@ -49,9 +51,8 @@ class _TreeModel(QAbstractItemModel):
     columns: tuple[str, ...] = ()
     decoded_column = -1
 
-    def __init__(self, ldf: LdfModel | None, parent: QObject | None = None) -> None:
+    def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self._ldf = ldf
         self._children_cache: dict[int, list[DecodedSignal]] = {}
 
     # ----- to implement
@@ -164,23 +165,20 @@ class _TreeModel(QAbstractItemModel):
         self._children_cache.clear()
         self.endResetModel()
 
-    def set_ldf(self, ldf: LdfModel | None) -> None:
-        self._ldf = ldf
-        self.reset()
-
 
 class ScrollModel(_TreeModel):
     columns = SCROLL_COLUMNS
     decoded_column = 7
 
     def __init__(
-        self, store: TraceStore, ldf: LdfModel | None, parent: QObject | None = None
+        self, store: TraceStore, databases: DatabaseMap, parent: QObject | None = None
     ) -> None:
-        super().__init__(ldf, parent)
+        super().__init__(parent)
+        self._databases = databases
         self._store = store
         self._errors_only = False
         self._text = ""
-        self._view: TraceView = store.view(row_matcher("", False, ldf))
+        self._view: TraceView = store.view(row_matcher("", False, databases))
         self._seen_first_seq = store.first_seq
         self._cached_row: tuple[int, RowText] | None = None
 
@@ -189,15 +187,15 @@ class ScrollModel(_TreeModel):
         self._text, self._errors_only = text, errors_only
         self._rebuild_view()
 
-    def set_store(self, store: TraceStore, ldf: LdfModel | None) -> None:
-        self._store, self._ldf = store, ldf
+    def set_store(self, store: TraceStore, databases: DatabaseMap) -> None:
+        self._store, self._databases = store, databases
         self._rebuild_view()
 
     def _rebuild_view(self) -> None:
         self.beginResetModel()
         self._children_cache.clear()
         self._cached_row = None
-        self._view = self._store.view(row_matcher(self._text, self._errors_only, self._ldf))
+        self._view = self._store.view(row_matcher(self._text, self._errors_only, self._databases))
         self._seen_first_seq = self._store.first_seq
         self.endResetModel()
 
@@ -223,7 +221,7 @@ class ScrollModel(_TreeModel):
         cached = self._cached_row
         if cached is not None and cached[0] == row:
             return cached[1]
-        text = describe_row(self._view.row(row), self._ldf)
+        text = describe_row(self._view.row(row), self._databases)
         self._cached_row = (row, text)
         return text
 
@@ -238,7 +236,7 @@ class ScrollModel(_TreeModel):
         return self._text_of(row).is_error
 
     def top_signals(self, row: int) -> list[DecodedSignal]:
-        return decode_row(self._view.row(row), self._ldf)
+        return decode_row(self._view.row(row), self._databases)
 
     def signal_cells(self, signal: DecodedSignal) -> list[str]:
         raw = (
@@ -260,23 +258,25 @@ class FixedModel(_TreeModel):
     decoded_column = 6
 
     def __init__(
-        self, table: FixedTable, ldf: LdfModel | None, parent: QObject | None = None
+        self, table: FixedTable, db: SignalDatabase | None, parent: QObject | None = None
     ) -> None:
-        super().__init__(ldf, parent)
+        super().__init__(parent)
+        self._db = db
         self._table = table
         self._text = ""
         self._errors_only = False
         self._ids: list[int] = []
-        self._match: Callable[[FixedRow], bool] = id_matcher("", False, ldf)
+        self._match: Callable[[FixedRow], bool] = id_matcher("", False, db)
 
     def set_filter(self, text: str, errors_only: bool) -> None:
         self._text, self._errors_only = text, errors_only
-        self._match = id_matcher(text, errors_only, self._ldf)
+        self._match = id_matcher(text, errors_only, self._db)
         self.rebuild()
 
-    def set_ldf(self, ldf: LdfModel | None) -> None:
-        self._match = id_matcher(self._text, self._errors_only, ldf)
-        super().set_ldf(ldf)
+    def set_database(self, db: SignalDatabase | None) -> None:
+        """The database of the LIN network the Fixed mode shows (one network until phase 4)."""
+        self._db = db
+        self._match = id_matcher(self._text, self._errors_only, db)
         self.rebuild()
 
     def rebuild(self) -> None:
@@ -322,10 +322,8 @@ class FixedModel(_TreeModel):
 
     def top_cells(self, row: int) -> list[str]:
         r = self._row(row)
-        name = ""
-        if self._ldf is not None and r.frame_id in self._ldf.frames:
-            name = self._ldf.frames[r.frame_id].name
-        decoded = summarize(decode_fixed(r, self._ldf))
+        name = frame_name(self._db, FrameKey(r.frame_id))
+        decoded = summarize(decode_fixed(r, self._db))
         last_error = ""
         if r.last_error:
             last_error = f"{r.last_error} ({r.errors})"
@@ -339,7 +337,7 @@ class FixedModel(_TreeModel):
         return self._row(row).errors > 0 and self._row(row).last_error != ""
 
     def top_signals(self, row: int) -> list[DecodedSignal]:
-        return decode_fixed(self._row(row), self._ldf)
+        return decode_fixed(self._row(row), self._db)
 
     def signal_cells(self, signal: DecodedSignal) -> list[str]:
         raw = (

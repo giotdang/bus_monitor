@@ -38,7 +38,7 @@ def good(ldf: LdfModel, name: str, t_us: int, data: bytes | None = None) -> LinE
     return LinEvent(
         t_us=t_us, kind=EventKind.FRAME, frame_id=frame.id,
         data=data if data is not None else bytes(frame.length), checksum=1,
-        checksum_model=ChecksumModel.ENHANCED, direction=Direction.RX,
+        checksum_model=ChecksumModel.ENHANCED, direction=Direction.RX, network=1,
     )  # fmt: skip
 
 

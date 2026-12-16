@@ -1,8 +1,8 @@
 """What the Trace window shows, as plain data (Qt-free, so it is testable).
 
 - :func:`describe_row` turns a stored trace row into the texts of one table row.
-- :func:`decode_row` decodes the signals of a row from the LDF (done on display only,
-  never stored, so a million events cost no extra memory).
+- :func:`decode_row` decodes the signals of a row with the database of the row's own
+  network (done on display only, never stored, so a million events cost no extra memory).
 - :class:`FixedTable` is the "Fixed" mode: one row per frame id, updated in place,
   with count, cycle time and the bytes that changed.
 - :func:`row_matcher` builds the filter predicate for the text box.
@@ -10,11 +10,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
-from bm_core.codec import DecodedSignal, decode
-from bm_core.ldf.model import LdfModel
+from bm_core.codec import DecodedSignal
+from bm_core.db import FrameKey, SignalDatabase, key_of
 from bm_core.trace_store import Row, TraceFilter
 from bm_core.types import CanEventKind, Direction, EventKind, LinEvent
 
@@ -29,6 +29,8 @@ _ERROR_TEXT: dict[EventKind | CanEventKind, str] = {
 }
 _DIR_TEXT = {Direction.TX: "Tx", Direction.RX: "Rx"}
 MAX_SUMMARY_SIGNALS = 6
+
+DatabaseMap = Mapping[int, SignalDatabase]  # decoding database by network id
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,25 +48,26 @@ class RowText:
     has_signals: bool  # the row can be expanded
 
 
-def frame_name(ldf: LdfModel | None, frame_id: int | None) -> str:
-    if frame_id is None:
+def frame_name(db: SignalDatabase | None, key: FrameKey | None) -> str:
+    if db is None or key is None:
         return ""
-    if ldf is not None and frame_id in ldf.frames:
-        return ldf.frames[frame_id].name
-    return ""
+    info = db.frame(key)
+    return info.name if info is not None else ""
 
 
-def decode_row(row: Row, ldf: LdfModel | None) -> list[DecodedSignal]:
-    """Signals of a good frame; empty for errors, unknown ids or no LDF."""
-    frame_id = row.frame_id
-    if (
-        ldf is None
-        or frame_id is None
-        or row.kind is not EventKind.FRAME
-        or frame_id not in ldf.frames
-    ):
+def _is_good_frame(row: Row) -> bool:
+    if row.kind is EventKind.FRAME:
+        return True
+    return row.kind is CanEventKind.FRAME and not row.remote
+
+
+def decode_row(row: Row, databases: DatabaseMap) -> list[DecodedSignal]:
+    """Signals of a good frame; empty for errors, remote frames, unknown ids or no database."""
+    db = databases.get(row.network)
+    key = key_of(row)
+    if db is None or key is None or not _is_good_frame(row):
         return []
-    return decode(ldf.frames[frame_id], row.data)
+    return db.decode(key, row.data)
 
 
 def summarize(signals: list[DecodedSignal], limit: int = MAX_SUMMARY_SIGNALS) -> str:
@@ -74,7 +77,7 @@ def summarize(signals: list[DecodedSignal], limit: int = MAX_SUMMARY_SIGNALS) ->
     return ", ".join(parts)
 
 
-def describe_row(row: Row, ldf: LdfModel | None) -> RowText:
+def describe_row(row: Row, databases: DatabaseMap) -> RowText:
     t_us, kind, frame_id, direction, data, checksum = (
         row.t_us,
         row.kind,
@@ -84,15 +87,15 @@ def describe_row(row: Row, ldf: LdfModel | None) -> RowText:
         row.checksum,
     )
     is_error = kind in _ERROR_TEXT and kind not in (EventKind.WAKEUP, EventKind.SLEEP)
-    if kind is EventKind.FRAME:
-        signals = decode_row(row, ldf)
+    if kind is EventKind.FRAME or kind is CanEventKind.FRAME:
+        signals = decode_row(row, databases)
         decoded = summarize(signals)
         note = ""
     else:
         signals = []
         decoded = "(not decoded: bad checksum)" if kind is EventKind.CHECKSUM_ERROR else ""
         note = _ERROR_TEXT.get(kind, kind.name.replace("_", " ").capitalize())
-    has_data = kind in (EventKind.FRAME, EventKind.CHECKSUM_ERROR)
+    has_data = kind in (EventKind.FRAME, EventKind.CHECKSUM_ERROR, CanEventKind.FRAME)
     sum_text = ""
     if checksum is not None:
         sum_text = f"{checksum:02X} " + ("✓" if kind is EventKind.FRAME else "✗")
@@ -100,7 +103,7 @@ def describe_row(row: Row, ldf: LdfModel | None) -> RowText:
         time_s=f"{t_us / 1e6:.6f}",
         direction=_DIR_TEXT[direction] if has_data else "",
         frame_id="" if frame_id is None else f"0x{frame_id:02X}",
-        frame_name=frame_name(ldf, frame_id),
+        frame_name=frame_name(databases.get(row.network), key_of(row)),
         dlc=str(len(data)) if has_data else "-" if frame_id is not None else "",
         data=data.hex(" ").upper() if has_data else "-" if frame_id is not None else "",
         checksum=sum_text if has_data else "-" if frame_id is not None else "",
@@ -111,36 +114,42 @@ def describe_row(row: Row, ldf: LdfModel | None) -> RowText:
     )
 
 
-def row_matcher(text: str, errors_only: bool, ldf: LdfModel | None) -> Callable[[Row], bool]:
-    """Filter for the text box: matches id (``0x10`` or ``10``), frame name or signal name.
+def _search_text(db: SignalDatabase | None, key: FrameKey) -> str:
+    info = db.frame(key) if db is not None else None
+    return "" if info is None else " ".join([info.name, *info.signals]).lower()
+
+
+def row_matcher(text: str, errors_only: bool, databases: DatabaseMap) -> Callable[[Row], bool]:
+    """Filter for the text box: matches id (``0x10`` or ``10``), frame name or signal name,
+    looked up in the database of the row's own network (TR-15).
 
     Every word must match (AND); case does not matter.
     """
     words = [w.lower() for w in text.split()]
     base = TraceFilter(errors_only=errors_only)
-
-    # signal names per frame id, lowercased, computed once
-    names_by_id: dict[int, str] = {}
-    if ldf is not None:
-        for fid, frame in ldf.frames.items():
-            names_by_id[fid] = " ".join(
-                [frame.name, *(p.signal.name for p in frame.signals)]
-            ).lower()
+    names: dict[tuple[int, FrameKey], str] = {}  # (network, key) -> names, filled lazily
 
     def matches(row: Row) -> bool:
         if not base.matches(row):
             return False
         if not words:
             return True
-        frame_id = row.frame_id
-        hex_id = "" if frame_id is None else f"0x{frame_id:02x}"
-        haystack = f"{hex_id} {names_by_id.get(frame_id, '') if frame_id is not None else ''}"
+        key = key_of(row)
+        if key is None:
+            haystack = ""
+        else:
+            cached = names.get((row.network, key))
+            if cached is None:
+                cached = names[(row.network, key)] = _search_text(databases.get(row.network), key)
+            haystack = f"0x{key.frame_id:02x} {cached}"
         return all(w in haystack for w in words)
 
     return matches
 
 
-def id_matcher(text: str, errors_only: bool, ldf: LdfModel | None) -> Callable[[FixedRow], bool]:
+def id_matcher(
+    text: str, errors_only: bool, db: SignalDatabase | None
+) -> Callable[[FixedRow], bool]:
     """Same text filter as :func:`row_matcher`, for the rows of the Fixed mode."""
     words = [w.lower() for w in text.split()]
 
@@ -149,12 +158,7 @@ def id_matcher(text: str, errors_only: bool, ldf: LdfModel | None) -> Callable[[
             return False
         if not words:
             return True
-        haystack = f"0x{row.frame_id:02x}"
-        if ldf is not None and row.frame_id in ldf.frames:
-            frame = ldf.frames[row.frame_id]
-            haystack += (
-                " " + " ".join([frame.name, *(p.signal.name for p in frame.signals)]).lower()
-            )
+        haystack = f"0x{row.frame_id:02x} {_search_text(db, FrameKey(row.frame_id))}"
         return all(w in haystack for w in words)
 
     return matches
@@ -238,7 +242,7 @@ def format_cycle(row: FixedRow) -> str:
     return f"{avg / 1000:.1f} / {row.cycle_min_us / 1000:.1f} / {row.cycle_max_us / 1000:.1f}"
 
 
-def decode_fixed(row: FixedRow, ldf: LdfModel | None) -> list[DecodedSignal]:
-    if ldf is None or not row.data or row.frame_id not in ldf.frames:
+def decode_fixed(row: FixedRow, db: SignalDatabase | None) -> list[DecodedSignal]:
+    if db is None or not row.data:
         return []
-    return decode(ldf.frames[row.frame_id], row.data)
+    return db.decode(FrameKey(row.frame_id), row.data)
