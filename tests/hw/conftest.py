@@ -51,9 +51,9 @@ def bus_factory(request: pytest.FixtureRequest, demo_model: LdfModel) -> Iterato
 CanBusFactory = Callable[[], CanBus]
 
 
-@pytest.fixture(params=["virtual"])
+@pytest.fixture(params=["virtual", "vector-fake"])
 def can_bus_factory(request: pytest.FixtureRequest) -> Iterator[CanBusFactory]:
-    """Backends that must pass the CanBus contract. The Vector backend joins in task 3.5."""
+    """Backends that must pass the CanBus contract (Vector on a fake port)."""
     created: list[CanBus] = []
 
     def make() -> CanBus:
@@ -61,6 +61,8 @@ def can_bus_factory(request: pytest.FixtureRequest) -> Iterator[CanBusFactory]:
         if request.param == "virtual":
             # a channel of its own per bus, so tests never hear each other
             bus = VirtualCanBus(f"contract-{uuid.uuid4().hex}")
+        elif request.param == "vector-fake":
+            bus = _fake_vector_can_bus()
         else:  # pragma: no cover
             raise AssertionError(request.param)
         created.append(bus)
@@ -69,3 +71,11 @@ def can_bus_factory(request: pytest.FixtureRequest) -> Iterator[CanBusFactory]:
     yield make
     for bus in created:
         bus.close()
+
+
+def _fake_vector_can_bus() -> CanBus:
+    from bm_hw.vector.vector_can import VectorCanBus
+
+    from .fake_can_port import CHANNELS, Opener
+
+    return VectorCanBus(CHANNELS[0].channel_id, open_port=Opener(), channels=lambda: CHANNELS)

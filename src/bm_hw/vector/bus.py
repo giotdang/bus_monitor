@@ -27,8 +27,9 @@ import threading
 import time
 import weakref
 from collections.abc import Callable
+from typing import Any
 
-from bm_core.bus import BusCapabilities, BusError, ChannelInfo, LinBus
+from bm_core.bus import Bus, BusCapabilities, BusError, ChannelInfo, LinBus
 from bm_core.ldf.model import LdfModel
 from bm_core.network import BusKind
 from bm_core.protocol import checksum_model_for
@@ -63,7 +64,7 @@ _CHECKSUM_FLAG = {
 
 
 #: buses holding a port right now; closed at exit so the channel is never left claimed
-_OPEN_BUSES: weakref.WeakSet[VectorXlBus] = weakref.WeakSet()
+_OPEN_BUSES: weakref.WeakSet[Bus[Any, Any]] = weakref.WeakSet()
 
 
 def close_all_buses() -> None:
