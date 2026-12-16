@@ -17,12 +17,18 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
     QDockWidget,
     QFileDialog,
+    QFormLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -37,7 +43,7 @@ from bm_app.measurement import (
 from bm_app.registry import NetworkSetupError, ScanResult, create_bus_for_network, scan_channels
 from bm_app.settings import load_recent
 from bm_app.workspace import CONFIG_SUFFIX, Workspace
-from bm_core.config import ConfigError, MeasurementConfig
+from bm_core.config import ConfigError, MeasurementConfig, TraceWindowConfig
 from bm_core.types import BusEvent, Role
 from bm_gui.network_setup import NetworkSetupDialog
 from bm_gui.responder_dock import ResponderDock
@@ -87,8 +93,13 @@ class MainWindow(QMainWindow):
             self.docks[clean] = dock
         self.trace_dock = TraceDock(self)
         self.docks["Trace"].setWidget(self.trace_dock)
-        self.events_drained.connect(self.trace_dock.on_events)
-        self.measurement_changed.connect(self.trace_dock.set_measurement)
+        self.docks["Trace"].setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetMovable
+            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
+        )  # the main Trace cannot be closed
+        self.trace_docks: list[TraceDock] = []
+        self._extra_docks: list[QDockWidget] = []
+        self._wire_trace(self.trace_dock)
         self.scheduler_dock = SchedulerDock(self)
         self.docks["Scheduler"].setWidget(self.scheduler_dock)
         self.runtime_changed.connect(self.scheduler_dock.set_runtime)
@@ -99,7 +110,6 @@ class MainWindow(QMainWindow):
         self.docks["Signals & statistics"].setWidget(self.stats_dock)
         self.events_drained.connect(self.stats_dock.on_events)
         self.runtime_changed.connect(self.stats_dock.set_runtime)
-        self.trace_dock.clear_button.clicked.connect(self.stats_dock.clear)
         self.setCentralWidget(None)  # type: ignore[arg-type]
         self._layout_docks()
 
@@ -152,6 +162,8 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.save_as_action)
         file_menu.addSeparator()
         file_menu.addAction("Exit", self.close)
+        view_menu = self.menuBar().addMenu("&View")
+        view_menu.addAction("New Trace window…", self.ask_new_trace_window)
         measurement_menu = self.menuBar().addMenu("&Measurement")
         measurement_menu.addAction(self.network_setup_action)
         measurement_menu.addAction(self.start_action)
@@ -167,6 +179,93 @@ class MainWindow(QMainWindow):
         self.resizeDocks([trace, sched], [840, 440], Qt.Orientation.Horizontal)
         self.resizeDocks([resp, stats], [840, 440], Qt.Orientation.Horizontal)
         self.resizeDocks([trace, resp], [440, 300], Qt.Orientation.Vertical)
+
+    # ------------------------------------------------------------ Trace windows
+
+    def _wire_trace(self, dock: TraceDock) -> None:
+        self.trace_docks.append(dock)
+        self.events_drained.connect(dock.on_events)
+        self.measurement_changed.connect(dock.set_measurement)
+        dock.clear_button.clicked.connect(self.clear_traces)
+
+    def clear_traces(self) -> None:
+        """Clear in any Trace empties the shared memory, every Trace and the counters."""
+        if self._measurement is not None:
+            self._measurement.clear()
+        for dock in self.trace_docks:
+            dock.reset_view()
+        self.stats_dock.clear()
+
+    def ask_new_trace_window(self) -> None:
+        nets = self.workspace.config.networks
+        dialog = QDialog(self)
+        dialog.setWindowTitle("New Trace window")
+        title = QLineEdit(f"Trace {len(self.trace_docks) + 1}")
+        form = QFormLayout()
+        form.addRow("Title", title)
+        boxes = []
+        for net in nets:
+            box = QCheckBox(net.name)
+            box.setChecked(True)
+            boxes.append((net.id, box))
+            form.addRow("" if boxes[1:] else "Networks", box)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout = QVBoxLayout(dialog)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        chosen = {nid for nid, box in boxes if box.isChecked()}
+        every = len(chosen) == len(boxes)
+        self.new_trace_window(title.text().strip() or "Trace", None if every else chosen)
+
+    def new_trace_window(
+        self,
+        title: str,
+        networks: set[int] | None,
+        text: str = "",
+        errors_only: bool = False,
+    ) -> TraceDock:
+        """Another Trace on the same trace memory with its own filter (TR-17, TR-18)."""
+        dock = _ClosableDock(title, self)
+        dock.setObjectName(f"Trace {len(self._extra_docks) + 2}")
+        trace = TraceDock(dock)
+        dock.setWidget(trace)
+        self._wire_trace(trace)
+        self._extra_docks.append(dock)
+        trace.set_measurement(self._measurement)
+        trace.apply_filter_config(networks, text, errors_only)
+        dock.closed.connect(lambda: self._remove_trace(dock, trace))
+        self.tabifyDockWidget(self.docks["Trace"], dock)
+        dock.show()
+        dock.raise_()
+        return trace
+
+    def _remove_trace(self, dock: QDockWidget, trace: TraceDock) -> None:
+        if trace in self.trace_docks:
+            self.trace_docks.remove(trace)
+            self.events_drained.disconnect(trace.on_events)
+            self.measurement_changed.disconnect(trace.set_measurement)
+        if dock in self._extra_docks:
+            self._extra_docks.remove(dock)
+        dock.deleteLater()
+
+    def _close_extra_traces(self) -> None:
+        for dock in list(self._extra_docks):
+            dock.close()
+
+    def _trace_configs(self) -> tuple[TraceWindowConfig, ...]:
+        out = []
+        for dock in self._extra_docks:
+            trace = dock.widget()
+            assert isinstance(trace, TraceDock)
+            networks, text, errors_only = trace.filter_config()
+            out.append(TraceWindowConfig(dock.windowTitle(), networks, text, errors_only))
+        return tuple(out)
 
     # ------------------------------------------------------------ measurement
 
@@ -187,6 +286,9 @@ class MainWindow(QMainWindow):
         except NetworkSetupError as exc:  # e.g. two networks on one channel
             self._warn("Network setup", str(exc))
         self._measurement = measurement
+        self._close_extra_traces()
+        for cfg in self.workspace.config.traces:
+            self.new_trace_window(cfg.title, set(cfg.networks), cfg.text, cfg.errors_only)
         self._restore_window_state(self.workspace.config.window_state)
         self._announce_measurement()
 
@@ -303,6 +405,9 @@ class MainWindow(QMainWindow):
     def _capture(self) -> None:
         if self._measurement is not None:
             self.workspace.capture(self._measurement)
+        traces = self._trace_configs()
+        if traces != self.workspace.config.traces:
+            self.workspace.replace_config(dataclasses.replace(self.workspace.config, traces=traces))
         self._update_title()
 
     def confirm_discard(self) -> bool:
@@ -444,3 +549,13 @@ class MainWindow(QMainWindow):
             with contextlib.suppress(Exception):  # releasing must never keep the app open
                 m.disconnect()
         super().closeEvent(event)
+
+
+class _ClosableDock(QDockWidget):
+    """An extra Trace dock: tells the window when the user closes it."""
+
+    closed = Signal()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        super().closeEvent(event)
+        self.closed.emit()

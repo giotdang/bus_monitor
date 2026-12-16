@@ -186,13 +186,15 @@ class TraceDock(QWidget):
         return tuple(id(db) for db in self._measurement.databases().values())
 
     def _fill_networks_menu(self) -> None:
+        """One check per network; networks hidden before stay hidden (new ones show)."""
+        hidden = {a.data() for a in self._networks_menu.actions() if not a.isChecked()}
         self._networks_menu.clear()
         if self._measurement is None:
             return
         for net in self._measurement.config.networks:
             action = self._networks_menu.addAction(net.name)
             action.setCheckable(True)
-            action.setChecked(True)
+            action.setChecked(net.id not in hidden)
             action.setData(net.id)
             action.toggled.connect(self._apply_filter)
 
@@ -230,13 +232,41 @@ class TraceDock(QWidget):
         self._update_count()
 
     def clear(self) -> None:
-        """Remove every frame from the window and free the memory they used."""
+        """Remove every frame from the window and free the memory they used.
+
+        The trace memory is shared, so every other Trace window must
+        :meth:`reset_view` too (the main window does that)."""
         if self._measurement is not None:
             self._measurement.clear()
+        self.reset_view()
+
+    def reset_view(self) -> None:
+        """Forget what this window shows (after the shared trace was cleared)."""
         self._fixed_table.clear()
         self._scroll.set_store(self._scroll._store, self._scroll._databases)
         self._fixed.rebuild()
         self._update_count()
+
+    # ------------------------------------------------------------ saved filter
+
+    def filter_config(self) -> tuple[tuple[int, ...], str, bool]:
+        """(networks, text, errors_only) to save; empty networks = every network."""
+        return (
+            tuple(sorted(n for n in self.selected_networks() if n >= 0)),
+            self._filter.text(),
+            self._errors_only.isChecked(),
+        )
+
+    def apply_filter_config(
+        self, networks: set[int] | None, text: str = "", errors_only: bool = False
+    ) -> None:
+        for widget in (self._filter, self._errors_only):
+            widget.blockSignals(True)
+        self._filter.setText(text)
+        self._errors_only.setChecked(errors_only)
+        for widget in (self._filter, self._errors_only):
+            widget.blockSignals(False)
+        self.set_network_filter(networks or None)
 
     # ------------------------------------------------------------ view settings
 
