@@ -56,7 +56,7 @@ def test_events_appear_and_frames_expand_to_signals(dock: TraceDock) -> None:
     assert model.rowCount() == 2
     top = model.index(0, 0)
     assert model.hasChildren(top)
-    child = model.index(0, 3, top)
+    child = model.index(0, 4, top)
     assert child.isValid()
     assert model.data(child) == ldf.frame(name).signals[0].signal.name
     assert model.parent(child) == top
@@ -97,9 +97,9 @@ def test_fixed_mode_one_row_per_id_updated_in_place(dock: TraceDock) -> None:
     )
     model = dock.fixed_view.model()
     assert model.rowCount() == 1
-    assert model.data(model.index(0, 3)) == "2"  # count
-    assert model.data(model.index(0, 4)).startswith("10.0")  # cycle
-    html = model.data(model.index(0, 5), HTML_ROLE)
+    assert model.data(model.index(0, 4)) == "2"  # count
+    assert model.data(model.index(0, 5)).startswith("10.0")  # cycle
+    html = model.data(model.index(0, 6), HTML_ROLE)
     assert "background-color" in html  # byte 0 changed
 
 
@@ -130,9 +130,9 @@ def test_modes_switch_views(dock: TraceDock) -> None:
 
 def test_decoded_checkbox_hides_column(dock: TraceDock) -> None:
     dock._decoded.setChecked(False)
-    assert dock.scroll_view.isColumnHidden(7)
+    assert dock.scroll_view.isColumnHidden(8)
     dock._decoded.setChecked(True)
-    assert not dock.scroll_view.isColumnHidden(7)
+    assert not dock.scroll_view.isColumnHidden(8)
     assert QModelIndex().isValid() is False
 
 
@@ -154,3 +154,44 @@ def test_full_ring_refresh_is_incremental(qapp: QApplication) -> None:
         assert model.rowCount() == min(t, 1000)
     assert resets == []
     assert model.index(0, 0).data() == "0.004001"  # oldest held: event 4001 (t_us 4001)
+
+
+def test_network_column_shows_name_and_color(qapp: QApplication) -> None:
+    from bm_app.measurement import Measurement
+    from bm_app.trace_presenter import NETWORK_COLORS
+    from bm_core.types import CanEvent, CanEventKind
+
+    from .support import sim_config, sim_network
+
+    m = Measurement(sim_config(sim_network(1, name="Seat_LIN"), sim_network(2, "virtual-1")))
+    m.prepare()
+    dock = TraceDock()
+    dock.set_measurement(m)
+    ldf = m.runtime(1).ldf
+    assert ldf is not None
+    events = [
+        good(ldf, first_frame_name(dock), 1000),
+        LinEvent(2000, EventKind.FRAME, 0x21, data=b"\x01", checksum=1, network=2),
+    ]
+    feed(dock, events)  # type: ignore[arg-type]
+    model = dock.scroll_view.model()
+    assert model.headerData(1, Qt.Orientation.Horizontal) == "Network"
+    assert model.headerData(5, Qt.Orientation.Horizontal) == "Len"
+    assert model.index(0, 1).data() == "Seat_LIN"
+    assert model.index(1, 1).data() == "LIN2"
+    first = model.data(model.index(0, 1), Qt.ItemDataRole.BackgroundRole)
+    second = model.data(model.index(1, 1), Qt.ItemDataRole.BackgroundRole)
+    assert first.color().name() == NETWORK_COLORS[0]
+    assert second.color().name() == NETWORK_COLORS[1]
+    dock.set_network_filter({2})
+    assert model.rowCount() == 1
+    assert model.index(0, 1).data() == "LIN2"
+    assert "1/2" in dock.networks_button.text()
+    dock.set_network_filter(None)
+    assert model.rowCount() == 2
+    fixed = dock.fixed_view.model()
+    assert fixed.rowCount() == 2
+    assert fixed.index(1, 0).data() == "LIN2"
+    can = CanEvent(3000, CanEventKind.FRAME, can_id=0x1A0, data=bytes(8), network=2)
+    feed(dock, [can])  # type: ignore[list-item]
+    assert model.index(2, 3).data() == "0x1A0"

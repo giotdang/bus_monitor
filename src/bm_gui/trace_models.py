@@ -7,7 +7,7 @@ Signals are decoded from the LDF only for rows that are shown.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from PySide6.QtCore import QAbstractItemModel, QModelIndex, QObject, QPersistentModelIndex, Qt
@@ -15,6 +15,7 @@ from PySide6.QtGui import QBrush, QColor, QFont
 
 from bm_app.trace_presenter import (
     DatabaseMap,
+    FixedKey,
     FixedRow,
     FixedTable,
     RowText,
@@ -22,13 +23,13 @@ from bm_app.trace_presenter import (
     decode_row,
     describe_row,
     format_cycle,
+    format_frame_id,
     frame_name,
     id_matcher,
     row_matcher,
     summarize,
 )
 from bm_core.codec import DecodedSignal
-from bm_core.db import FrameKey, SignalDatabase
 from bm_core.trace_store import TraceStore, TraceView
 from bm_core.types import BusEvent
 
@@ -38,11 +39,28 @@ _ERROR_FG = QBrush(QColor("#7a0000"))
 _SIGNAL_FG = QBrush(QColor("#4a6fa5"))
 
 SCROLL_COLUMNS = (
-    "Time (s)", "Dir", "ID", "Frame", "DLC", "Data", "Checksum", "Decoded", "Note",
+    "Time (s)", "Network", "Dir", "ID", "Frame", "Len", "Data", "Checksum", "Decoded", "Note",
 )  # fmt: skip
 FIXED_COLUMNS = (
-    "ID", "Frame", "Dir", "Count", "Cycle avg / min / max (ms)", "Data", "Decoded", "Last error",
+    "Network", "ID", "Frame", "Dir", "Count", "Cycle avg / min / max (ms)", "Data", "Decoded",
+    "Last error",
 )  # fmt: skip
+NETWORK_COLUMN = 1  # Scroll; 0 in Fixed
+
+
+class NetworkLabels:
+    """Names and colors of the networks, shared by every Trace model of a window."""
+
+    def __init__(self) -> None:
+        self.names: Mapping[int, str] = {}
+        self.colors: dict[int, QBrush] = {}
+
+    def set(self, names: Mapping[int, str], colors: Mapping[int, str]) -> None:
+        self.names = dict(names)
+        self.colors = {nid: QBrush(QColor(c)) for nid, c in colors.items()}
+
+    def name(self, network: int) -> str:
+        return self.names.get(network, str(network))
 
 
 class _TreeModel(QAbstractItemModel):
@@ -72,6 +90,9 @@ class _TreeModel(QAbstractItemModel):
 
     def signal_cells(self, signal: DecodedSignal) -> list[str]:
         raise NotImplementedError
+
+    def top_background(self, row: int, column: int) -> QBrush | None:
+        return None
 
     def top_html(self, row: int, column: int) -> str | None:
         return None
@@ -151,8 +172,10 @@ class _TreeModel(QAbstractItemModel):
                 return self.top_cells(row)[index.column()]
             if role == HTML_ROLE:
                 return self.top_html(row, index.column())
-            if role == Qt.ItemDataRole.BackgroundRole and self.top_is_error(row):
-                return _ERROR_BG
+            if role == Qt.ItemDataRole.BackgroundRole:
+                return self.top_background(row, index.column()) or (
+                    _ERROR_BG if self.top_is_error(row) else None
+                )
             if role == Qt.ItemDataRole.ForegroundRole and self.top_is_error(row):
                 return _ERROR_FG
             return None
@@ -180,22 +203,31 @@ class _TreeModel(QAbstractItemModel):
 
 class ScrollModel(_TreeModel):
     columns = SCROLL_COLUMNS
-    decoded_column = 7
+    decoded_column = 8
 
     def __init__(
-        self, store: TraceStore, databases: DatabaseMap, parent: QObject | None = None
+        self,
+        store: TraceStore,
+        databases: DatabaseMap,
+        parent: QObject | None = None,
+        *,
+        labels: NetworkLabels | None = None,
     ) -> None:
         super().__init__(parent)
         self._databases = databases
         self._store = store
         self._errors_only = False
         self._text = ""
+        self._networks: frozenset[int] = frozenset()
+        self.labels = labels or NetworkLabels()
         self._view: TraceView = store.view(row_matcher("", False, databases))
         self._cached_row: tuple[int, RowText] | None = None
 
     # ----- filter / source
-    def set_filter(self, text: str, errors_only: bool) -> None:
-        self._text, self._errors_only = text, errors_only
+    def set_filter(
+        self, text: str, errors_only: bool, networks: frozenset[int] = frozenset()
+    ) -> None:
+        self._text, self._errors_only, self._networks = text, errors_only, networks
         self._rebuild_view()
 
     def set_store(self, store: TraceStore, databases: DatabaseMap) -> None:
@@ -206,7 +238,9 @@ class ScrollModel(_TreeModel):
         self.beginResetModel()
         self._children_cache.clear()
         self._cached_row = None
-        self._view = self._store.view(row_matcher(self._text, self._errors_only, self._databases))
+        self._view = self._store.view(
+            row_matcher(self._text, self._errors_only, self._databases, self._networks)
+        )
         self.endResetModel()
 
     def refresh(self) -> int:
@@ -250,10 +284,16 @@ class ScrollModel(_TreeModel):
 
     def top_cells(self, row: int) -> list[str]:
         t = self._text_of(row)
+        network = self.labels.name(self._view.row(row).network)
         return [
-            t.time_s, t.direction, t.frame_id, t.frame_name, t.dlc,
+            t.time_s, network, t.direction, t.frame_id, t.frame_name, t.dlc,
             t.data, t.checksum, t.decoded, t.note,
         ]  # fmt: skip
+
+    def top_background(self, row: int, column: int) -> QBrush | None:
+        if column != NETWORK_COLUMN:
+            return None
+        return self.labels.colors.get(self._view.row(row).network)
 
     def top_is_error(self, row: int) -> bool:
         return self._text_of(row).is_error
@@ -267,10 +307,10 @@ class ScrollModel(_TreeModel):
             if isinstance(signal.raw, bytes)
             else f"raw 0x{signal.raw:02X}"
         )
-        return ["", "", "", signal.name, "", raw, "", signal.display, ""]
+        return ["", "", "", "", signal.name, "", raw, "", signal.display, ""]
 
     def _expand_column(self) -> int:
-        return 3
+        return 4
 
     def event_at(self, row: int) -> BusEvent:
         return self._view[row]
@@ -278,50 +318,55 @@ class ScrollModel(_TreeModel):
 
 class FixedModel(_TreeModel):
     columns = FIXED_COLUMNS
-    decoded_column = 6
+    decoded_column = 7
 
     def __init__(
-        self, table: FixedTable, db: SignalDatabase | None, parent: QObject | None = None
+        self,
+        table: FixedTable,
+        databases: DatabaseMap,
+        parent: QObject | None = None,
+        *,
+        labels: NetworkLabels | None = None,
     ) -> None:
         super().__init__(parent)
-        self._db = db
+        self._databases = databases
         self._table = table
         self._text = ""
         self._errors_only = False
-        self._ids: list[int] = []
-        self._match: Callable[[FixedRow], bool] = id_matcher("", False, db)
+        self._networks: frozenset[int] = frozenset()
+        self.labels = labels or NetworkLabels()
+        self._keys: list[FixedKey] = []
+        self._match: Callable[[FixedRow], bool] = id_matcher("", False, databases)
 
-    def set_filter(self, text: str, errors_only: bool) -> None:
-        self._text, self._errors_only = text, errors_only
-        self._match = id_matcher(text, errors_only, self._db)
+    def set_filter(
+        self, text: str, errors_only: bool, networks: frozenset[int] = frozenset()
+    ) -> None:
+        self._text, self._errors_only, self._networks = text, errors_only, networks
+        self._match = id_matcher(text, errors_only, self._databases, networks)
         self.rebuild()
 
-    @property
-    def database(self) -> SignalDatabase | None:
-        return self._db
-
-    def set_database(self, db: SignalDatabase | None) -> None:
-        """The database of the LIN network the Fixed mode shows (one network until phase 4)."""
-        self._db = db
-        self._match = id_matcher(self._text, self._errors_only, db)
+    def set_databases(self, databases: DatabaseMap) -> None:
+        """The decoding databases by network (a live map; set again for a new measurement)."""
+        self._databases = databases
+        self._match = id_matcher(self._text, self._errors_only, databases, self._networks)
         self.rebuild()
 
     def rebuild(self) -> None:
         self.beginResetModel()
         self._children_cache.clear()
-        self._ids = [i for i in self._table.sorted_ids() if self._match(self._table.rows[i])]
+        self._keys = [k for k in self._table.sorted_keys() if self._match(self._table.rows[k])]
         self.endResetModel()
 
-    def refresh(self, touched: set[int]) -> bool:
+    def refresh(self, touched: set[FixedKey]) -> bool:
         """Apply table changes. Returns True when the set of rows changed (model was reset)."""
-        wanted = [i for i in self._table.sorted_ids() if self._match(self._table.rows[i])]
-        if wanted != self._ids:
+        wanted = [k for k in self._table.sorted_keys() if self._match(self._table.rows[k])]
+        if wanted != self._keys:
             self.beginResetModel()
             self._children_cache.clear()
-            self._ids = wanted
+            self._keys = wanted
             self.endResetModel()
             return True
-        positions = [p for p, i in enumerate(self._ids) if i in touched]
+        positions = [p for p, k in enumerate(self._keys) if k in touched]
         for p in positions:
             self._children_cache.pop(p, None)
         if positions:
@@ -331,40 +376,45 @@ class FixedModel(_TreeModel):
             )
         return False
 
-    def frame_id_at(self, row: int) -> int:
-        return self._ids[row]
+    def key_at(self, row: int) -> FixedKey:
+        return self._keys[row]
 
-    def row_of_frame(self, frame_id: int) -> int | None:
+    def row_of_key(self, key: FixedKey) -> int | None:
         try:
-            return self._ids.index(frame_id)
+            return self._keys.index(key)
         except ValueError:
             return None
 
     # ----- rows
     def _row(self, row: int) -> FixedRow:
-        return self._table.rows[self._ids[row]]
+        return self._table.rows[self._keys[row]]
 
     def top_count(self) -> int:
-        return len(self._ids)
+        return len(self._keys)
 
     def top_cells(self, row: int) -> list[str]:
         r = self._row(row)
-        name = frame_name(self._db, FrameKey(r.frame_id))
-        decoded = summarize(decode_fixed(r, self._db))
+        name = frame_name(self._databases.get(r.network), r.key)
+        decoded = summarize(decode_fixed(r, self._databases))
         last_error = ""
         if r.last_error:
             last_error = f"{r.last_error} ({r.errors})"
         return [
-            f"0x{r.frame_id:02X}", name, "Tx" if r.direction.name == "TX" else "Rx",
-            f"{r.count:,}", format_cycle(r), r.data.hex(" ").upper() if r.data else "-",
-            decoded, last_error,
+            self.labels.name(r.network), format_frame_id(r.frame_id, r.extended, r.bus), name,
+            "Tx" if r.direction.name == "TX" else "Rx", f"{r.count:,}", format_cycle(r),
+            r.data.hex(" ").upper() if r.data else "-", decoded, last_error,
         ]  # fmt: skip
+
+    def top_background(self, row: int, column: int) -> QBrush | None:
+        if column != 0:
+            return None
+        return self.labels.colors.get(self._row(row).network)
 
     def top_is_error(self, row: int) -> bool:
         return self._row(row).errors > 0 and self._row(row).last_error != ""
 
     def top_signals(self, row: int) -> list[DecodedSignal]:
-        return decode_fixed(self._row(row), self._db)
+        return decode_fixed(self._row(row), self._databases)
 
     def signal_cells(self, signal: DecodedSignal) -> list[str]:
         raw = (
@@ -372,13 +422,13 @@ class FixedModel(_TreeModel):
             if isinstance(signal.raw, bytes)
             else f"raw 0x{signal.raw:02X}"
         )
-        return ["", signal.name, "", "", "", raw, signal.display, ""]
+        return ["", "", signal.name, "", "", "", raw, signal.display, ""]
 
     def _expand_column(self) -> int:
-        return 1
+        return 2
 
     def top_html(self, row: int, column: int) -> str | None:
-        if column != 5:
+        if column != 6:
             return None
         r = self._row(row)
         if not r.data:
