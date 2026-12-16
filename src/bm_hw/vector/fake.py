@@ -49,7 +49,7 @@ class FakeXlApi:
         self._external: dict[int, _Slave] = {}
         self._events: deque[XlEvent] = deque()
         self._cond = threading.Condition()
-        self._t_ns = 0
+        self.device_time_ns = 0
 
     # ----- test helpers
     def add_external_slave(self, frame_id: int, data: bytes, *, enhanced: bool = True) -> None:
@@ -146,26 +146,30 @@ class FakeXlApi:
             if external
             else (None, False)
         )
-        self._t_ns += 1_000_000
+        self.device_time_ns += 1_000_000
         if slave is None:
-            self.push_event(XlEvent(xl.LIN_NOANS, self._t_ns, 0, frame_id))
+            self.push_event(XlEvent(xl.LIN_NOANS, self.device_time_ns, 0, frame_id))
             return
         enhanced = slave.checksum != xl.XL_LIN_CALC_CHECKSUM
         crc = _crc(frame_id, slave.data, enhanced=enhanced)
         flags = xl.XL_LIN_MSGFLAG_TX if tx else 0
         self.push_event(
-            XlEvent(xl.LIN_MSG, self._t_ns, 0, frame_id, slave.dlc, flags, slave.data, crc)
+            XlEvent(xl.LIN_MSG, self.device_time_ns, 0, frame_id, slave.dlc, flags, slave.data, crc)
         )
 
     def lin_wake_up(self, port: int, mask: int) -> None:
         self._record("lin_wake_up")
-        self.push_event(XlEvent(xl.LIN_WAKEUP, self._t_ns, 0, flag=1))
+        self.push_event(XlEvent(xl.LIN_WAKEUP, self.device_time_ns, 0, flag=1))
 
     def activate_channel(self, port: int, mask: int, reset_clock: bool) -> None:
         self._record("activate_channel", reset_clock)
         self.activated = True
         if reset_clock:
-            self._t_ns = 0
+            self.device_time_ns = 0
+
+    def get_sync_time(self, port: int) -> int:
+        self._record("get_sync_time")
+        return self.device_time_ns
 
     def deactivate_channel(self, port: int, mask: int) -> None:
         self._record("deactivate_channel")

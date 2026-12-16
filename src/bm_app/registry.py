@@ -12,6 +12,7 @@ from bm_core.ldf.model import LdfModel
 from bm_core.network import BusKind, NetworkDef
 from bm_hw.simulated import SimulatedBus
 from bm_hw.vector import VectorXlBus, channel_infos, load_xlapi
+from bm_hw.vector.vector_can import VectorCanBus, list_xl_channels
 from bm_hw.virtual_can import VirtualCanBus
 
 # factory(ldf, channel_id) -> bus; channel_id None means "the backend's default"
@@ -143,4 +144,7 @@ register_backend(
     "vector",
     lambda ldf, channel_id: VectorXlBus(load_xlapi, channel_id, ldf),
     _vector_channels,
+)
+register_can_backend(
+    "vector", lambda channel_id: VectorCanBus(channel_id or "", channels=list_xl_channels)
 )
