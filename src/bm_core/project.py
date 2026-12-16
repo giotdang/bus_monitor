@@ -12,18 +12,19 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass, field
-from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from bm_core._json_reader import ConfigError
+from bm_core._json_reader import JsonReader as _Reader
 from bm_core.responder import ResponseState, SlaveResponder
 from bm_core.trace_store import TraceFilter
 from bm_core.types import (
-    BusConfig,
     ChecksumModel,
     Direction,
     EventKind,
     Fault,
+    LinConfig,
     LinVersion,
     Role,
 )
@@ -31,8 +32,8 @@ from bm_core.types import (
 SCHEMA_VERSION = 1
 
 
-class ProjectError(ValueError):
-    """The project file cannot be read; the message names the problem and the field."""
+#: The project file cannot be read; the message names the problem and the field.
+ProjectError = ConfigError
 
 
 # --------------------------------------------------------------------- sections
@@ -91,8 +92,8 @@ class ProjectConfig:
     log: LogConfig = field(default_factory=LogConfig)
     window_state: str | None = None  # opaque: base64 of the GUI's dock layout
 
-    def bus_config(self) -> BusConfig:
-        return BusConfig(
+    def bus_config(self) -> LinConfig:
+        return LinConfig(
             channel=self.channel, role=self.role, baudrate=self.baudrate, version=self.version
         )
 
@@ -134,16 +135,7 @@ def to_dict(project: ProjectConfig) -> dict[str, Any]:
         "ldf_path": project.ldf_path,
         "simulated_nodes": list(project.simulated_nodes),
         "schedule": project.schedule,
-        "responses": [
-            {
-                "frame_id": r.frame_id,
-                "data": r.data.hex(" "),
-                "checksum": r.checksum.name if r.checksum else None,
-                "enabled": r.enabled,
-                "fault": r.fault.name if r.fault else None,
-            }
-            for r in project.responses
-        ],
+        "responses": [response_to_json(r) for r in project.responses],
         "filter": {
             "frame_ids": list(project.filter.frame_ids),
             "kinds": [k.name for k in project.filter.kinds],
@@ -173,7 +165,7 @@ def from_dict(raw: Any) -> ProjectConfig:
         raise ProjectError(f"schema_version must be 1 or more, got {version}")
     defaults = ProjectConfig()
 
-    responses = tuple(_response(item) for item in root.array("responses"))
+    responses = tuple(response_from_json(item) for item in root.array("responses"))
     seen: set[int] = set()
     for r in responses:
         if r.frame_id in seen:
@@ -212,7 +204,17 @@ def from_dict(raw: Any) -> ProjectConfig:
     )
 
 
-def _response(item: Any) -> ResponseConfig:
+def response_to_json(r: ResponseConfig) -> dict[str, Any]:
+    return {
+        "frame_id": r.frame_id,
+        "data": r.data.hex(" "),
+        "checksum": r.checksum.name if r.checksum else None,
+        "enabled": r.enabled,
+        "fault": r.fault.name if r.fault else None,
+    }
+
+
+def response_from_json(item: Any) -> ResponseConfig:
     reader = _Reader(item, "responses[]")
     frame_id = reader.get("frame_id", int, None)
     if frame_id is None or not 0 <= frame_id <= 0x3F:
@@ -231,89 +233,6 @@ def _response(item: Any) -> ResponseConfig:
         enabled=reader.get("enabled", bool, True),
         fault=reader.opt_enum("fault", Fault),
     )
-
-
-class _Reader:
-    """Typed access to a JSON object that reports errors with the field path."""
-
-    def __init__(self, raw: Any, path: str) -> None:
-        if raw is None:
-            raw = {}
-        if not isinstance(raw, dict):
-            raise ProjectError(f"{path or 'project'}: expected an object")
-        self._raw: dict[str, Any] = raw
-        self._path = path
-
-    def _name(self, key: str) -> str:
-        return f"{self._path}.{key}" if self._path else key
-
-    def get(self, key: str, kind: type, default: Any, nullable: bool = False) -> Any:
-        if key not in self._raw:
-            return default
-        value = self._raw[key]
-        if value is None and nullable:
-            return None
-        # bool is an int in Python; do not accept true/false for numbers or the reverse.
-        if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
-            raise ProjectError(f"{self._name(key)}: expected {kind.__name__}, got {value!r}")
-        return value
-
-    def section(self, key: str) -> _Reader:
-        return _Reader(self._raw.get(key), self._name(key))
-
-    def array(self, key: str) -> list[Any]:
-        value = self._raw.get(key, [])
-        if not isinstance(value, list):
-            raise ProjectError(f"{self._name(key)}: expected a list")
-        return value
-
-    def strings(self, key: str) -> list[str]:
-        items = self.array(key)
-        if not all(isinstance(i, str) for i in items):
-            raise ProjectError(f"{self._name(key)}: expected a list of strings")
-        return items
-
-    def frame_ids(self, key: str) -> list[int]:
-        items = self.array(key)
-        for i in items:
-            if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i <= 0x3F:
-                raise ProjectError(f"{self._name(key)}: frame ids must be 0..63, got {i!r}")
-        return items
-
-    def enum[E: Enum](self, key: str, enum: type[E], default: E) -> E:
-        if key not in self._raw:
-            return default
-        return _enum_member(self._name(key), enum, self._raw[key])
-
-    def opt_enum[E: Enum](self, key: str, enum: type[E]) -> E | None:
-        value = self._raw.get(key)
-        if value is None:
-            return None
-        return _enum_member(self._name(key), enum, value)
-
-    def enums[E: Enum](self, key: str, enum: type[E]) -> list[E]:
-        return [_enum_member(self._name(key), enum, v) for v in self.array(key)]
-
-    def choice(self, key: str, choices: tuple[str, ...], default: str) -> str:
-        value = self.get(key, str, default)
-        if value not in choices:
-            raise ProjectError(f"{self._name(key)}: must be one of {', '.join(choices)}")
-        return str(value)
-
-    def version(self, key: str, default: LinVersion) -> LinVersion:
-        if key not in self._raw:
-            return default
-        try:
-            return LinVersion.parse(str(self._raw[key]))
-        except ValueError as exc:
-            raise ProjectError(f"{self._name(key)}: {exc}") from None
-
-
-def _enum_member[E: Enum](path: str, enum: type[E], value: Any) -> E:
-    if isinstance(value, str) and value in enum.__members__:
-        return enum[value]
-    choices = ", ".join(enum.__members__)
-    raise ProjectError(f"{path}: {value!r} is not one of {choices}")
 
 
 # --------------------------------------------------------------------- files

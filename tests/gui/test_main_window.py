@@ -1,18 +1,37 @@
 """Task 2.3: main window and Connect dialog (offscreen)."""
 
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtWidgets import QApplication
 
-from bm_app.connection import ConnectionRequest, open_session
+from bm_app.connection import ConnectionRequest, open_measurement
+from bm_app.measurement import Measurement, NetworkState
 from bm_app.registry import ScanResult
-from bm_core.bus import ChannelInfo
+from bm_core.bus import Bus, ChannelInfo
+from bm_core.config import MeasurementConfig
+from bm_core.network import BusKind, ChannelRef, LinParams, NetworkDef
 from bm_core.types import LinVersion, Role
 from bm_gui.connect_dialog import ConnectDialog
 from bm_gui.main_window import MainWindow
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
+
+
+def lin_network(net_id: int, channel: str) -> NetworkDef:
+    return NetworkDef(
+        net_id, f"LIN{net_id}", BusKind.LIN, ChannelRef("simulated", channel), LinParams()
+    )
+
+
+def vector_measurement(bus: Bus[Any, Any]) -> Measurement:
+    measurement = Measurement(
+        MeasurementConfig(networks=(lin_network(1, "virtual-0"),)),
+        bus_factory=lambda net, ldf: bus,
+    )
+    measurement.connect()
+    return measurement
 
 
 def test_window_has_four_docks_and_disabled_actions(qapp: QApplication) -> None:
@@ -25,16 +44,18 @@ def test_window_has_four_docks_and_disabled_actions(qapp: QApplication) -> None:
 
 def test_connect_start_stop(qapp: QApplication) -> None:
     window = MainWindow()
-    window.set_session(open_session(ConnectionRequest(SIM, Role.MASTER, 19200, LinVersion.V2_2)))
+    window.set_measurement(
+        open_measurement(ConnectionRequest(SIM, Role.MASTER, 19200, LinVersion.V2_2))
+    )
     assert window.start_action.isEnabled()
     window.start_measurement()
-    assert window.session is not None
-    assert window.session.state.name == "RUNNING"
+    assert window.measurement is not None
+    assert window.measurement.state.name == "RUNNING"
     assert window.stop_action.isEnabled()
     assert not window.connect_action.isEnabled()
     assert "Running" in window._status.text()
     window.stop_measurement()
-    assert window.session.state.name == "IDLE"
+    assert window.measurement.state.name == "CONNECTED"
     assert window.start_action.isEnabled()
     window.close()
 
@@ -110,8 +131,6 @@ def test_connected_channel_is_marked_and_selectable(qapp: QApplication) -> None:
 
 
 def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QApplication) -> None:
-    from bm_app.session import Session
-    from bm_core.types import BusConfig
     from bm_hw.vector import VectorXlBus
     from bm_hw.vector.fake import FakeXlApi
 
@@ -119,8 +138,7 @@ def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QAppli
     window = MainWindow()
     channel = ChannelInfo("vector", "1", "VN1611 Ch1")
     for _ in range(3):
-        bus = VectorXlBus(api)
-        window.set_session(Session(bus, BusConfig("VN1611", Role.MASTER)), channel)
+        window.set_measurement(vector_measurement(VectorXlBus(api)), channel)
         assert window.disconnect_action.isEnabled()
         window.start_measurement()
         assert api.port is not None
@@ -130,7 +148,7 @@ def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QAppli
         window.start_measurement()
         window.stop_measurement()
         window.disconnect()
-        assert window.session is None
+        assert window.measurement is None
         assert api.port is None
         assert api.driver_refs == 0
         assert not window.disconnect_action.isEnabled()
@@ -138,20 +156,37 @@ def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QAppli
 
 
 def test_bus_failure_stops_the_run_and_disconnect_releases(qapp: QApplication) -> None:
-    from bm_app.session import Session
-    from bm_core.types import BusConfig
     from bm_hw.vector import VectorXlBus
     from bm_hw.vector.fake import FakeXlApi
 
     api = FakeXlApi()
     window = MainWindow()
-    window.set_session(Session(VectorXlBus(api), BusConfig("VN1611", Role.MASTER)))
+    window.set_measurement(vector_measurement(VectorXlBus(api)))
     window.start_measurement()
-    window.session._on_failure(RuntimeError("cable pulled"))  # type: ignore[union-attr]
+    window.measurement.runtime(1)._on_failure(RuntimeError("cable pulled"))  # type: ignore[union-attr]
     window.drain()
     assert not api.activated  # the broken run is stopped
     assert "Error" in window._status.text()
     assert window.connect_action.isEnabled()
     window.disconnect()
     assert api.port is None
+    window.close()
+
+
+def test_one_network_failing_keeps_timer_running(qapp: QApplication) -> None:
+    measurement = Measurement(
+        MeasurementConfig(networks=(lin_network(1, "virtual-0"), lin_network(2, "virtual-1")))
+    )
+    measurement.connect()
+    window = MainWindow()
+    window.set_measurement(measurement)
+    window.start_measurement()
+    assert window._timer.isActive()
+    measurement.runtime(1)._on_failure(RuntimeError("cable pulled"))
+    window.drain()
+    assert window._timer.isActive()
+    assert "Error" in window._status.text()
+    assert measurement.runtime(1).state is NetworkState.ERROR
+    assert measurement.runtime(2).state is NetworkState.RUNNING
+    window.stop_measurement()
     window.close()

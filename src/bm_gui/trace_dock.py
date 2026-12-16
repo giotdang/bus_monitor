@@ -21,10 +21,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from bm_app.session import Session
+from bm_app.measurement import Measurement
 from bm_app.trace_presenter import FixedTable
+from bm_core.ldf.model import LdfModel
 from bm_core.trace_store import TraceStore
-from bm_core.types import LinEvent
+from bm_core.types import BusEvent, LinEvent
 from bm_gui.trace_models import HTML_ROLE, FixedModel, ScrollModel
 
 SCROLL, FIXED = 0, 1
@@ -72,7 +73,7 @@ class _HtmlDelegate(QStyledItemDelegate):
 class TraceDock(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._session: Session | None = None
+        self._measurement: Measurement | None = None
         self._fixed_table = FixedTable()
         self._scroll = ScrollModel(TraceStore(1), None, self)  # placeholder until connected
         self._fixed = FixedModel(self._fixed_table, None, self)
@@ -150,24 +151,24 @@ class TraceDock(QWidget):
         view.header().setStretchLastSection(True)
         return view
 
-    # ------------------------------------------------------------ session
+    # ------------------------------------------------------------ measurement
 
-    def set_session(self, session: Session | None) -> None:
-        self._session = session
+    def set_measurement(self, measurement: Measurement | None) -> None:
+        self._measurement = measurement
         self._fixed_table.clear()
-        ldf = session.ldf if session is not None else None
-        if session is not None:
-            self._scroll.set_store(session.trace, ldf)
+        ldf = _first_ldf(measurement)
+        if measurement is not None:
+            self._scroll.set_store(measurement.trace, ldf)
         self._fixed.set_ldf(ldf)
         self._apply_filter()
         self._update_count()
 
-    def on_events(self, events: list[LinEvent]) -> None:
+    def on_events(self, events: list[BusEvent]) -> None:
         """Connected to ``MainWindow.events_drained``."""
-        if self._session is None:
+        if self._measurement is None:
             return
         added = self._scroll.refresh()
-        touched = self._fixed_table.update(events)
+        touched = self._fixed_table.update(e for e in events if isinstance(e, LinEvent))
         self._fixed.refresh(touched)
         if added and self._autoscroll.isChecked() and self._stack.currentIndex() == SCROLL:
             self.scroll_view.scrollToBottom()
@@ -175,9 +176,8 @@ class TraceDock(QWidget):
 
     def clear(self) -> None:
         """Remove every frame from the window and free the memory they used."""
-        if self._session is not None:
-            self._session.trace.clear()
-            self._session.stats.reset()
+        if self._measurement is not None:
+            self._measurement.clear()
         self._fixed_table.clear()
         self._scroll.set_store(self._scroll._store, self._scroll._ldf)
         self._fixed.rebuild()
@@ -224,3 +224,12 @@ class TraceDock(QWidget):
 def _mono(font: QFont) -> QFont:
     font.setFamilies(["Consolas", "DejaVu Sans Mono", "monospace"])
     return font
+
+
+def _first_ldf(measurement: Measurement | None) -> LdfModel | None:
+    """Decoding uses the LDF of the first LIN network until Trace shows several (phase 4)."""
+    if measurement is None:
+        return None
+    for runtime in measurement.lin_runtimes():
+        return runtime.ldf
+    return None

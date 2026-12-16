@@ -16,9 +16,9 @@ from dataclasses import dataclass, field
 from bm_core.codec import DecodedSignal, decode
 from bm_core.ldf.model import LdfModel
 from bm_core.trace_store import Row, TraceFilter
-from bm_core.types import Direction, EventKind, LinEvent
+from bm_core.types import CanEventKind, Direction, EventKind, LinEvent
 
-_ERROR_TEXT = {
+_ERROR_TEXT: dict[EventKind | CanEventKind, str] = {
     EventKind.NO_RESPONSE: "No response",
     EventKind.CHECKSUM_ERROR: "Checksum error",
     EventKind.SYNC_ERROR: "Sync error",
@@ -56,10 +56,15 @@ def frame_name(ldf: LdfModel | None, frame_id: int | None) -> str:
 
 def decode_row(row: Row, ldf: LdfModel | None) -> list[DecodedSignal]:
     """Signals of a good frame; empty for errors, unknown ids or no LDF."""
-    _, kind, frame_id, _, data, *_ = row
-    if ldf is None or frame_id is None or kind is not EventKind.FRAME or frame_id not in ldf.frames:
+    frame_id = row.frame_id
+    if (
+        ldf is None
+        or frame_id is None
+        or row.kind is not EventKind.FRAME
+        or frame_id not in ldf.frames
+    ):
         return []
-    return decode(ldf.frames[frame_id], data)
+    return decode(ldf.frames[frame_id], row.data)
 
 
 def summarize(signals: list[DecodedSignal], limit: int = MAX_SUMMARY_SIGNALS) -> str:
@@ -70,7 +75,14 @@ def summarize(signals: list[DecodedSignal], limit: int = MAX_SUMMARY_SIGNALS) ->
 
 
 def describe_row(row: Row, ldf: LdfModel | None) -> RowText:
-    t_us, kind, frame_id, direction, data, checksum, _model = row
+    t_us, kind, frame_id, direction, data, checksum = (
+        row.t_us,
+        row.kind,
+        row.frame_id,
+        row.direction,
+        row.data,
+        row.checksum,
+    )
     is_error = kind in _ERROR_TEXT and kind not in (EventKind.WAKEUP, EventKind.SLEEP)
     if kind is EventKind.FRAME:
         signals = decode_row(row, ldf)
@@ -120,7 +132,7 @@ def row_matcher(text: str, errors_only: bool, ldf: LdfModel | None) -> Callable[
             return False
         if not words:
             return True
-        frame_id = row[2]
+        frame_id = row.frame_id
         hex_id = "" if frame_id is None else f"0x{frame_id:02x}"
         haystack = f"{hex_id} {names_by_id.get(frame_id, '') if frame_id is not None else ''}"
         return all(w in haystack for w in words)

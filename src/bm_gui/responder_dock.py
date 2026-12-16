@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from bm_app.session import Session
+from bm_app.measurement import NetworkRuntime
 from bm_app.trace_presenter import summarize
 from bm_core.bus import BusError
 from bm_core.codec import initial_data
@@ -66,7 +66,7 @@ def parse_value(text: str) -> int | float | str:
 class ResponderDock(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._session: Session | None = None
+        self._runtime: NetworkRuntime | None = None
         self._busy = False  # ignore item signals while we fill the tables
 
         self._nodes = QListWidget()
@@ -133,18 +133,21 @@ class ResponderDock(QWidget):
         self._remove_button.clicked.connect(self.remove_selected)
         self._update_enabled()
 
-    # ------------------------------------------------------------ session
+    # ------------------------------------------------------------ runtime
 
-    def set_session(self, session: Session | None) -> None:
-        self._session = session
+    def set_runtime(self, runtime: NetworkRuntime | None) -> None:
+        """Show the responder of a LIN network; anything else clears the dock."""
+        if runtime is not None and runtime.responder is None:
+            runtime = None
+        self._runtime = runtime
         self._fill_nodes()
         self.refresh()
 
     def _responder(self) -> SlaveResponder | None:
-        return self._session.responder if self._session is not None else None
+        return self._runtime.responder if self._runtime is not None else None
 
     def _update_enabled(self) -> None:
-        on = self._session is not None
+        on = self._runtime is not None
         for widget in (
             self._table,
             self._signals,
@@ -153,16 +156,16 @@ class ResponderDock(QWidget):
             self._add_id,
         ):
             widget.setEnabled(on)
-        self._nodes.setEnabled(on and self._session is not None and self._session.ldf is not None)
+        self._nodes.setEnabled(on and self._runtime is not None and self._runtime.ldf is not None)
         self._hint.setText("" if on else "Not connected.")
 
     def _fill_nodes(self) -> None:
         self._busy = True
         self._nodes.clear()
-        session = self._session
-        if session is not None and session.ldf is not None:
-            active = session.responder.simulated_nodes
-            for name in session.ldf.node_names:
+        runtime = self._runtime
+        if runtime is not None and runtime.ldf is not None and runtime.responder is not None:
+            active = runtime.responder.simulated_nodes
+            for name in runtime.ldf.node_names:
                 item = QListWidgetItem(name)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(
@@ -193,7 +196,7 @@ class ResponderDock(QWidget):
         self._show_signals()
 
     def _fill_row(self, row: int, state: ResponseState) -> None:
-        ldf = self._session.ldf if self._session is not None else None
+        ldf = self._runtime.ldf if self._runtime is not None else None
         name = ldf.frames[state.frame_id].name if ldf and state.frame_id in ldf.frames else ""
         decoded = ""
         responder = self._responder()
@@ -295,7 +298,7 @@ class ResponderDock(QWidget):
         if responder is None:
             return
         frame_id = self._add_id.value()
-        ldf = self._session.ldf if self._session is not None else None
+        ldf = self._runtime.ldf if self._runtime is not None else None
         try:
             if ldf is not None and frame_id in ldf.frames:
                 responder.set_raw(frame_id, initial_data(ldf.frames[frame_id]))
@@ -356,7 +359,7 @@ class ResponderDock(QWidget):
             return
         text = item.text()
         try:
-            signal = responder_signal(self._session, frame_id, name_item.text())
+            signal = responder_signal(self._runtime, frame_id, name_item.text())
             if signal is not None and signal.is_byte_array:
                 value: int | float | str | bytes = bytes.fromhex(text.replace(" ", ""))
             else:
@@ -369,7 +372,7 @@ class ResponderDock(QWidget):
         self.refresh()
 
 
-def responder_signal(session: Session | None, frame_id: int, name: str) -> SignalDef | None:
-    if session is None or session.ldf is None:
+def responder_signal(runtime: NetworkRuntime | None, frame_id: int, name: str) -> SignalDef | None:
+    if runtime is None or runtime.ldf is None:
         return None
-    return session.ldf.signals.get(name)
+    return runtime.ldf.signals.get(name)

@@ -5,8 +5,8 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QComboBox
 
-from bm_app.connection import ConnectionRequest, open_session
-from bm_app.session import Session
+from bm_app.connection import ConnectionRequest, open_measurement
+from bm_app.measurement import NetworkRuntime
 from bm_core.bus import ChannelInfo
 from bm_core.types import Fault, LinVersion, Role
 from bm_gui.responder_dock import ResponderDock, parse_hex_bytes, parse_value
@@ -15,11 +15,13 @@ SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
 
 
-def make(role: Role = Role.MASTER) -> tuple[ResponderDock, Session]:
-    session = open_session(ConnectionRequest(SIM, role, 19200, LinVersion.V2_2, SAMPLE))
+def make(role: Role = Role.MASTER) -> tuple[ResponderDock, NetworkRuntime]:
+    runtime = open_measurement(
+        ConnectionRequest(SIM, role, 19200, LinVersion.V2_2, SAMPLE)
+    ).runtime(1)
     dock = ResponderDock()
-    dock.set_session(session)
-    return dock, session
+    dock.set_runtime(runtime)
+    return dock, runtime
 
 
 def check_node(dock: ResponderDock, name: str) -> None:
@@ -31,9 +33,9 @@ def check_node(dock: ResponderDock, name: str) -> None:
     raise AssertionError(f"node {name} not listed")
 
 
-def first_slave(session: Session) -> str:
-    assert session.ldf is not None
-    return session.ldf.slaves[0].name
+def first_slave(runtime: NetworkRuntime) -> str:
+    assert runtime.ldf is not None
+    return runtime.ldf.slaves[0].name
 
 
 def test_parsers() -> None:
@@ -52,11 +54,11 @@ def test_parsers() -> None:
 
 
 def test_simulating_a_node_fills_the_table(qapp: QApplication) -> None:
-    dock, session = make()
+    dock, runtime = make()
     assert dock._table.rowCount() == 0
-    node = first_slave(session)
+    node = first_slave(runtime)
     check_node(dock, node)
-    assert node in session.responder.simulated_nodes
+    assert node in runtime.responder.simulated_nodes
     assert dock._table.rowCount() >= 1
     node_item = dock._table.item(0, 3)
     assert node_item is not None
@@ -64,32 +66,32 @@ def test_simulating_a_node_fills_the_table(qapp: QApplication) -> None:
 
 
 def test_editing_data_and_enable_reach_the_responder(qapp: QApplication) -> None:
-    dock, session = make()
-    check_node(dock, first_slave(session))
-    frame_id = session.responder.states()[0].frame_id
-    length = len(session.responder.states()[0].data)
+    dock, runtime = make()
+    check_node(dock, first_slave(runtime))
+    frame_id = runtime.responder.states()[0].frame_id
+    length = len(runtime.responder.states()[0].data)
     data_item = dock._table.item(0, 4)
     assert data_item is not None
     data_item.setText(" ".join(["AB"] * length))
-    state = session.responder.state(frame_id)
+    state = runtime.responder.state(frame_id)
     assert state is not None
     assert state.data == bytes([0xAB] * length)
     on_item = dock._table.item(0, 0)
     assert on_item is not None
     on_item.setCheckState(Qt.CheckState.Unchecked)
-    state = session.responder.state(frame_id)
+    state = runtime.responder.state(frame_id)
     assert state is not None
     assert not state.enabled
 
 
 def test_bad_data_is_refused_and_table_restored(qapp: QApplication) -> None:
-    dock, session = make()
-    check_node(dock, first_slave(session))
-    before = session.responder.states()[0].data
+    dock, runtime = make()
+    check_node(dock, first_slave(runtime))
+    before = runtime.responder.states()[0].data
     data_item = dock._table.item(0, 4)
     assert data_item is not None
     data_item.setText("not hex")
-    assert session.responder.states()[0].data == before
+    assert runtime.responder.states()[0].data == before
     assert dock._hint.text() != ""
     restored = dock._table.item(0, 4)
     assert restored is not None
@@ -97,23 +99,23 @@ def test_bad_data_is_refused_and_table_restored(qapp: QApplication) -> None:
 
 
 def test_fault_combo(qapp: QApplication) -> None:
-    dock, session = make()
-    check_node(dock, first_slave(session))
-    frame_id = session.responder.states()[0].frame_id
+    dock, runtime = make()
+    check_node(dock, first_slave(runtime))
+    frame_id = runtime.responder.states()[0].frame_id
     combo = dock._table.cellWidget(0, 5)
     assert isinstance(combo, QComboBox)
     combo.setCurrentIndex(2)
-    state = session.responder.state(frame_id)
+    state = runtime.responder.state(frame_id)
     assert state is not None
     assert state.fault is Fault.WRONG_CHECKSUM
     combo.setCurrentIndex(0)
-    state = session.responder.state(frame_id)
+    state = runtime.responder.state(frame_id)
     assert state is not None
     assert state.fault is None
 
 
 def test_signal_edit_changes_the_response(qapp: QApplication) -> None:
-    dock, session = make()
+    dock, runtime = make()
     check_node(dock, "LightSensor")  # LightValue (0x30) starts with Light_Lux, a physical signal
     row = next(r for r in range(dock._table.rowCount()) if dock._frame_id_of_row(r) == 0x30)
     dock._table.selectRow(row)
@@ -122,36 +124,36 @@ def test_signal_edit_changes_the_response(qapp: QApplication) -> None:
     assert name_item is not None
     assert value_item is not None
     assert name_item.text() == "Light_Lux"
-    before = session.responder.state(0x30)
+    before = runtime.responder.state(0x30)
     assert before is not None
     value_item.setText("1000")
-    after = session.responder.state(0x30)
+    after = runtime.responder.state(0x30)
     assert after is not None
     assert after.data != before.data
-    lux = next(s for s in session.responder.decoded(0x30) if s.name == "Light_Lux")
+    lux = next(s for s in runtime.responder.decoded(0x30) if s.name == "Light_Lux")
     assert lux.physical == 1000
     # a value the signal cannot hold is refused and the response stays as it was
     value_item = dock._signals.item(0, 1)
     assert value_item is not None
     value_item.setText("not a number")
-    still = session.responder.state(0x30)
+    still = runtime.responder.state(0x30)
     assert still is not None
     assert still.data == after.data
 
 
 def test_add_and_remove_response(qapp: QApplication) -> None:
-    dock, session = make()
+    dock, runtime = make()
     dock._add_id.setValue(0x2A)
     dock.add_response()
-    assert session.responder.state(0x2A) is not None
+    assert runtime.responder.state(0x2A) is not None
     assert dock.selected_frame_id() == 0x2A
     dock.remove_selected()
-    assert session.responder.state(0x2A) is None
+    assert runtime.responder.state(0x2A) is None
 
 
 def test_slave_cannot_simulate_master(qapp: QApplication) -> None:
-    dock, session = make(Role.SLAVE)
-    assert session.ldf is not None
-    check_node(dock, session.ldf.master.name)
+    dock, runtime = make(Role.SLAVE)
+    assert runtime.ldf is not None
+    check_node(dock, runtime.ldf.master.name)
     assert "master" in dock._hint.text().lower()
-    assert not session.responder.simulated_nodes
+    assert not runtime.responder.simulated_nodes

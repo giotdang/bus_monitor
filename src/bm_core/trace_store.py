@@ -1,15 +1,19 @@
-"""TraceStore: bounded in-memory trace of bus events (NFR-05).
+"""TraceStore: bounded in-memory trace of bus events from every network (NFR-16).
 
-A million ``LinEvent`` objects would take ~200 MB, so events are packed into
-one preallocated ring buffer of fixed 22-byte rows (about 22 MB per million
-events). Rows are addressed two ways:
+A million event objects would take ~200 MB, so events are packed into one
+preallocated ring buffer of fixed 32-byte rows (about 32 MB per million
+events). The first 8 data bytes live in the row; a CAN FD payload longer than
+that goes to a second ring of 64-byte slots (``fd_pool_bytes``). When that ring
+wraps, old FD rows keep their first 8 bytes and report ``payload_lost``.
+
+Rows are addressed two ways:
 
 - by *position* ``0 .. len-1`` (0 is the oldest event still held), which is what
   the table model wants;
 - by *sequence number*, which counts every event ever appended and never
   changes, which is what filtered views keep so they survive the ring wrapping.
 
-``raw_flags`` of an event is not stored (it is a debugging aid of the backend).
+``raw_flags`` of a LIN event is not stored (it is a debugging aid of the backend).
 """
 
 from __future__ import annotations
@@ -19,62 +23,112 @@ import struct
 from array import array
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from typing import NamedTuple
 
-from bm_core.types import ChecksumModel, Direction, EventKind, LinEvent
+from bm_core.network import BusKind
+from bm_core.types import (
+    BusEvent,
+    CanEvent,
+    CanEventKind,
+    ChecksumModel,
+    Direction,
+    EventKind,
+    LinEvent,
+)
 
-# t_us, kind, frame_id (0xFF = none), direction, dlc, checksum, checksum flags, data[8]
-_ROW = struct.Struct("<qBBBBBB8s")
-ROW_BYTES = _ROW.size  # 22
+# t_us, network, kind code, flags, frame id, length, checksum, data[8], fd slot, padding
+_ROW = struct.Struct("<qBBHIBB8sIxx")
+ROW_BYTES = _ROW.size  # 32
 DEFAULT_CAPACITY = 1_000_000
+FD_SLOT = 64
+DEFAULT_FD_POOL_BYTES = 16 * 1024 * 1024
 
-_NO_ID = 0xFF
-_HAS_CHECKSUM = 0x80
-_KINDS = {k.value: k for k in EventKind}
-_DIRECTIONS = {d.value: d for d in Direction}
+_CAN = 0x80  # kind code bit: the row is a CAN event
+_F_EXTENDED = 1 << 0
+_F_REMOTE = 1 << 1
+_F_FD = 1 << 2
+_F_BRS = 1 << 3
+_F_ESI = 1 << 4
+_F_TX = 1 << 5
+_F_HAS_CHECKSUM = 1 << 6
+_F_MODEL_SHIFT = 7  # 2 bits: 0 none, else ChecksumModel value
+_F_HAS_ID = 1 << 9
+
+_LIN_KINDS = {k.value: k for k in EventKind}
+_CAN_KINDS = {k.value: k for k in CanEventKind}
 _MODELS: dict[int, ChecksumModel | None] = {0: None, **{m.value: m for m in ChecksumModel}}
 
-#: Decoded row without building a LinEvent:
-#: (t_us, kind, frame_id or None, direction, data, checksum or None, checksum_model or None)
-Row = tuple[int, EventKind, int | None, Direction, bytes, int | None, ChecksumModel | None]
+
+class Row(NamedTuple):
+    """One stored event, decoded without building an event object."""
+
+    t_us: int
+    network: int
+    bus: BusKind
+    kind: EventKind | CanEventKind
+    frame_id: int | None  # LIN frame id or CAN id; None for LIN events without an id
+    extended: bool
+    remote: bool
+    fd: bool
+    brs: bool
+    esi: bool
+    direction: Direction
+    data: bytes
+    checksum: int | None
+    checksum_model: ChecksumModel | None
+    payload_lost: bool  # FD payload overwritten in the FD ring; ``data`` holds 8 bytes
 
 
-@dataclass(frozen=True, slots=True)
-class TraceFilter:
-    """Simple row filter for TR-05. Empty/None fields do not filter."""
-
-    frame_ids: frozenset[int] = frozenset()
-    kinds: frozenset[EventKind] = frozenset()
-    direction: Direction | None = None
-    errors_only: bool = False
-
-    def matches(self, row: Row) -> bool:
-        _, kind, frame_id, direction, *_ = row
-        if self.frame_ids and frame_id not in self.frame_ids:
-            return False
-        if self.kinds and kind not in self.kinds:
-            return False
-        if self.direction is not None and direction is not self.direction:
-            return False
-        return not (self.errors_only and kind not in _ERROR_KINDS)
-
-
-_ERROR_KINDS = frozenset(
+_ERROR_KINDS: frozenset[EventKind | CanEventKind] = frozenset(
     {
         EventKind.NO_RESPONSE,
         EventKind.CHECKSUM_ERROR,
         EventKind.SYNC_ERROR,
         EventKind.BIT_ERROR,
         EventKind.BUS_ERROR,
+        CanEventKind.ERROR_FRAME,
+        CanEventKind.ERROR_PASSIVE,
+        CanEventKind.BUS_OFF,
+        CanEventKind.BUS_ERROR,
     }
 )
 
 
+@dataclass(frozen=True, slots=True)
+class TraceFilter:
+    """Simple row filter (TR-05, TR-14). Empty/None fields do not filter."""
+
+    frame_ids: frozenset[int] = frozenset()
+    kinds: frozenset[EventKind | CanEventKind] = frozenset()
+    direction: Direction | None = None
+    errors_only: bool = False
+    networks: frozenset[int] = frozenset()
+
+    def matches(self, row: Row) -> bool:
+        if self.networks and row.network not in self.networks:
+            return False
+        if self.frame_ids and row.frame_id not in self.frame_ids:
+            return False
+        if self.kinds and row.kind not in self.kinds:
+            return False
+        if self.direction is not None and row.direction is not self.direction:
+            return False
+        return not (self.errors_only and row.kind not in _ERROR_KINDS)
+
+
 class TraceStore:
-    def __init__(self, capacity: int = DEFAULT_CAPACITY) -> None:
+    def __init__(
+        self, capacity: int = DEFAULT_CAPACITY, fd_pool_bytes: int = DEFAULT_FD_POOL_BYTES
+    ) -> None:
         if capacity <= 0:
             raise ValueError("capacity must be positive")
+        if fd_pool_bytes < FD_SLOT:
+            raise ValueError(f"fd_pool_bytes must be at least {FD_SLOT}")
         self._capacity = capacity
         self._buf = bytearray(capacity * ROW_BYTES)  # zero pages are not touched until used
+        self._fd_slots = fd_pool_bytes // FD_SLOT
+        self._fd_pool = bytearray(self._fd_slots * FD_SLOT)
+        self._fd_written = 0  # FD payloads stored since creation
         self._total = 0  # events appended since creation
         self._first_seq = 0  # oldest sequence number still held
         self._dropped_by_ring = 0
@@ -103,30 +157,59 @@ class TraceStore:
 
     # ------------------------------------------------------------ writing
 
-    def append(self, event: LinEvent) -> None:
+    def append(self, event: BusEvent) -> None:
         self.extend((event,))
 
-    def extend(self, events: Iterable[LinEvent]) -> None:
+    def extend(self, events: Iterable[BusEvent]) -> None:
         pack_into = _ROW.pack_into
         buf = self._buf
         capacity = self._capacity
         total = self._total
         for e in events:
-            fid = e.frame_id
-            model = e.checksum_model
-            has_sum = e.checksum is not None
-            flags = (model.value if model is not None else 0) | (_HAS_CHECKSUM if has_sum else 0)
+            data = e.data
+            slot = 0
+            if isinstance(e, LinEvent):
+                fid = e.frame_id
+                model = e.checksum_model
+                flags = (
+                    (_F_TX if e.direction is Direction.TX else 0)
+                    | (_F_HAS_CHECKSUM if e.checksum is not None else 0)
+                    | ((model.value if model is not None else 0) << _F_MODEL_SHIFT)
+                    | (_F_HAS_ID if fid is not None else 0)
+                )
+                kind = e.kind.value
+                fid_value = fid or 0
+                checksum = e.checksum or 0
+            else:
+                flags = (
+                    _F_HAS_ID
+                    | (_F_EXTENDED if e.extended else 0)
+                    | (_F_REMOTE if e.remote else 0)
+                    | (_F_FD if e.fd else 0)
+                    | (_F_BRS if e.brs else 0)
+                    | (_F_ESI if e.esi else 0)
+                    | (_F_TX if e.direction is Direction.TX else 0)
+                )
+                kind = _CAN | e.kind.value
+                fid_value = e.can_id
+                checksum = 0
+                if len(data) > 8:
+                    slot = self._fd_written
+                    at = (slot % self._fd_slots) * FD_SLOT
+                    self._fd_pool[at : at + len(data)] = data
+                    self._fd_written += 1
             pack_into(
                 buf,
                 (total % capacity) * ROW_BYTES,
                 e.t_us,
-                e.kind.value,
-                _NO_ID if fid is None else fid,
-                e.direction.value,
-                len(e.data),
-                e.checksum or 0,
+                e.network,
+                kind,
                 flags,
-                e.data,
+                fid_value,
+                len(data),
+                checksum,
+                data[:8],
+                slot,
             )
             total += 1
         pushed_out = max(0, total - self._capacity - self._first_seq)
@@ -143,6 +226,7 @@ class TraceStore:
         """
         self._first_seq = self._total
         self._buf = bytearray(self._capacity * ROW_BYTES)
+        self._fd_pool = bytearray(self._fd_slots * FD_SLOT)
 
     # ------------------------------------------------------------ reading
 
@@ -157,35 +241,44 @@ class TraceStore:
     def row_by_seq(self, seq: int) -> Row:
         if not self._first_seq <= seq < self._total:
             raise IndexError(f"event {seq} is no longer in the trace")
-        t_us, kind, fid, direction, dlc, checksum, flags, data = _ROW.unpack_from(
+        t_us, network, kind, flags, fid, length, checksum, data, slot = _ROW.unpack_from(
             self._buf, (seq % self._capacity) * ROW_BYTES
         )
-        return (
+        lost = False
+        if length > 8:
+            if slot + self._fd_slots >= self._fd_written:
+                at = (slot % self._fd_slots) * FD_SLOT
+                data = bytes(self._fd_pool[at : at + length])
+            else:
+                lost = True
+        else:
+            data = data[:length]
+        is_can = bool(kind & _CAN)
+        return Row(
             t_us,
-            _KINDS[kind],
-            None if fid == _NO_ID else fid,
-            _DIRECTIONS[direction],
-            data[:dlc],
-            checksum if flags & _HAS_CHECKSUM else None,
-            _MODELS[flags & 0x7F],
+            network,
+            BusKind.CAN if is_can else BusKind.LIN,
+            _CAN_KINDS[kind & 0x7F] if is_can else _LIN_KINDS[kind],
+            fid if flags & _F_HAS_ID else None,
+            bool(flags & _F_EXTENDED),
+            bool(flags & _F_REMOTE),
+            bool(flags & _F_FD),
+            bool(flags & _F_BRS),
+            bool(flags & _F_ESI),
+            Direction.TX if flags & _F_TX else Direction.RX,
+            data,
+            checksum if flags & _F_HAS_CHECKSUM else None,
+            _MODELS[(flags >> _F_MODEL_SHIFT) & 0x3],
+            lost,
         )
 
     def row(self, position: int) -> Row:
         return self.row_by_seq(self._seq_of(position))
 
-    def __getitem__(self, position: int) -> LinEvent:
-        t_us, kind, fid, direction, data, checksum, model = self.row(position)
-        return LinEvent(
-            t_us=t_us,
-            kind=kind,
-            frame_id=fid,
-            data=data,
-            checksum=checksum,
-            checksum_model=model,
-            direction=direction,
-        )
+    def __getitem__(self, position: int) -> BusEvent:
+        return event_of(self.row(position))
 
-    def __iter__(self) -> Iterator[LinEvent]:
+    def __iter__(self) -> Iterator[BusEvent]:
         for position in range(len(self)):
             yield self[position]
 
@@ -239,7 +332,7 @@ class TraceView:
     def __len__(self) -> int:
         return len(self._seqs) - self._start
 
-    def __iter__(self) -> Iterator[LinEvent]:
+    def __iter__(self) -> Iterator[BusEvent]:
         for position in range(len(self)):
             yield self[position]
 
@@ -254,5 +347,35 @@ class TraceView:
     def row(self, position: int) -> Row:
         return self._store.row_by_seq(self.seq(position))
 
-    def __getitem__(self, position: int) -> LinEvent:
-        return self._store[self.seq(position) - self._store.first_seq]
+    def __getitem__(self, position: int) -> BusEvent:
+        return event_of(self.row(position))
+
+
+def event_of(row: Row) -> BusEvent:
+    """Rebuild the event a row was stored from (a lost FD payload gives its first 8 bytes)."""
+    if row.bus is BusKind.CAN:
+        assert isinstance(row.kind, CanEventKind)
+        return CanEvent(
+            t_us=row.t_us,
+            kind=row.kind,
+            can_id=row.frame_id or 0,
+            extended=row.extended,
+            remote=row.remote,
+            fd=row.fd,
+            brs=row.brs,
+            esi=row.esi,
+            data=row.data,  # 8 bytes when the FD payload was lost (a valid FD length)
+            direction=row.direction,
+            network=row.network,
+        )
+    assert isinstance(row.kind, EventKind)
+    return LinEvent(
+        t_us=row.t_us,
+        kind=row.kind,
+        frame_id=row.frame_id,
+        data=row.data,
+        checksum=row.checksum,
+        checksum_model=row.checksum_model,
+        direction=row.direction,
+        network=row.network,
+    )

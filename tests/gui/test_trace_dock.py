@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtCore import QModelIndex, Qt
 from PySide6.QtWidgets import QApplication
 
-from bm_app.connection import ConnectionRequest, open_session
+from bm_app.connection import ConnectionRequest, open_measurement
 from bm_core.bus import ChannelInfo
 from bm_core.ldf import LdfModel
 from bm_core.types import ChecksumModel, Direction, EventKind, LinEvent, LinVersion, Role
@@ -19,15 +19,17 @@ SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
 
 @pytest.fixture
 def dock(qapp: QApplication) -> TraceDock:
-    session = open_session(ConnectionRequest(SIM, Role.MASTER, 19200, LinVersion.V2_2, SAMPLE))
+    measurement = open_measurement(
+        ConnectionRequest(SIM, Role.MASTER, 19200, LinVersion.V2_2, SAMPLE)
+    )
     dock = TraceDock()
-    dock.set_session(session)
+    dock.set_measurement(measurement)
     return dock
 
 
 def feed(dock: TraceDock, events: list[LinEvent]) -> None:
-    assert dock._session is not None
-    dock._session.trace.extend(events)
+    assert dock._measurement is not None
+    dock._measurement.trace.extend(events)
     dock.on_events(events)
 
 
@@ -41,13 +43,13 @@ def good(ldf: LdfModel, name: str, t_us: int, data: bytes | None = None) -> LinE
 
 
 def first_frame_name(dock: TraceDock) -> str:
-    ldf = dock._session.ldf  # type: ignore[union-attr]
+    ldf = dock._measurement.runtime(1).ldf  # type: ignore[union-attr]
     assert ldf is not None
     return next(f.name for f in ldf.frames.values() if f.signals)
 
 
 def test_events_appear_and_frames_expand_to_signals(dock: TraceDock) -> None:
-    ldf = dock._session.ldf  # type: ignore[union-attr]
+    ldf = dock._measurement.runtime(1).ldf  # type: ignore[union-attr]
     assert ldf is not None
     name = first_frame_name(dock)
     feed(dock, [good(ldf, name, 1000), good(ldf, name, 2000)])
@@ -69,7 +71,7 @@ def test_error_frame_has_no_signal_children(dock: TraceDock) -> None:
 
 
 def test_filter_by_signal_name(dock: TraceDock) -> None:
-    ldf = dock._session.ldf  # type: ignore[union-attr]
+    ldf = dock._measurement.runtime(1).ldf  # type: ignore[union-attr]
     assert ldf is not None
     frames = [f for f in ldf.frames.values() if f.signals][:2]
     feed(dock, [good(ldf, f.name, 1000 * (i + 1)) for i, f in enumerate(frames)])
@@ -81,7 +83,7 @@ def test_filter_by_signal_name(dock: TraceDock) -> None:
 
 
 def test_fixed_mode_one_row_per_id_updated_in_place(dock: TraceDock) -> None:
-    ldf = dock._session.ldf  # type: ignore[union-attr]
+    ldf = dock._measurement.runtime(1).ldf  # type: ignore[union-attr]
     assert ldf is not None
     name = first_frame_name(dock)
     length = ldf.frame(name).length
@@ -103,17 +105,17 @@ def test_fixed_mode_one_row_per_id_updated_in_place(dock: TraceDock) -> None:
 
 
 def test_clear_empties_everything_and_frees_trace(dock: TraceDock) -> None:
-    ldf = dock._session.ldf  # type: ignore[union-attr]
+    ldf = dock._measurement.runtime(1).ldf  # type: ignore[union-attr]
     assert ldf is not None
-    session = dock._session
-    assert session is not None
+    measurement = dock._measurement
+    assert measurement is not None
     name = first_frame_name(dock)
     feed(dock, [good(ldf, name, 1000)])
     dock.clear()
     assert dock.scroll_view.model().rowCount() == 0
     assert dock.fixed_view.model().rowCount() == 0
-    assert len(session.trace) == 0
-    assert session.stats.snapshot().total_events == 0
+    assert len(measurement.trace) == 0
+    assert measurement.runtime(1).stats.snapshot().total_events == 0
     # new events show up again after Clear
     feed(dock, [good(ldf, name, 2000)])
     assert dock.scroll_view.model().rowCount() == 1

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
-from bm_core.bus import ChannelInfo, LinBus
+from bm_core.bus import Bus, ChannelInfo, LinBus
 from bm_core.ldf.model import LdfModel
+from bm_core.network import BusKind, NetworkDef
 from bm_hw.simulated import SimulatedBus
 from bm_hw.vector import VectorXlBus, channel_infos, load_xlapi
 
@@ -67,8 +69,32 @@ def create_bus_for(channel: ChannelInfo, ldf: LdfModel | None = None) -> LinBus:
     return create_bus(channel.backend, ldf, channel.channel_id)
 
 
+class NetworkSetupError(RuntimeError):
+    """A network cannot be connected as configured (message is shown to the user)."""
+
+
+def create_bus_for_network(net: NetworkDef, ldf: LdfModel | None = None) -> Bus[Any, Any]:
+    """The bus for a configured network, on the channel it is mapped to."""
+    if net.channel is None:
+        raise NetworkSetupError(f"{net.name}: no channel assigned")
+    if net.kind is not BusKind.LIN:
+        raise NetworkSetupError(f"{net.name}: {net.kind.value} networks are not supported yet")
+    try:
+        return create_bus(net.channel.backend, ldf, net.channel.channel_id)
+    except KeyError as exc:
+        raise NetworkSetupError(f"{net.name}: {exc.args[0]}") from None
+
+
 def _simulated_channels() -> list[ChannelInfo]:
-    return [ChannelInfo("simulated", "virtual-0", "Virtual bus")]
+    return [
+        ChannelInfo(
+            "simulated",
+            "virtual-0",
+            "Virtual bus",
+            bus_kinds=frozenset({BusKind.LIN}),
+            device_key="Virtual",
+        )
+    ]
 
 
 register_backend("simulated", lambda ldf, _channel: SimulatedBus(ldf), _simulated_channels)

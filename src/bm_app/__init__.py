@@ -1,1 +1,1 @@
-"""Orchestration layer (Session, EventDispatcher). Independent of Qt."""
+"""Orchestration layer (Measurement, NetworkRuntime, EventDispatcher). Independent of Qt."""

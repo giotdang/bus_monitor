@@ -11,6 +11,7 @@ from bm_app.registry import (
 )
 from bm_core.bus import ChannelInfo
 from bm_core.ldf import LdfModel
+from bm_core.network import BusKind, ChannelRef
 from bm_hw.simulated import SimulatedBus
 
 
@@ -50,3 +51,10 @@ def test_failing_backend_does_not_hide_others() -> None:
         assert any(c.backend == "simulated" for c in result.channels)
     finally:
         register_backend("broken-test", lambda ldf, _c: SimulatedBus(ldf))
+
+
+def test_simulated_channel_is_lin() -> None:
+    channel = scan_channels().channels[0]
+    assert channel.bus_kinds == frozenset({BusKind.LIN})
+    assert channel.ref == ChannelRef("simulated", channel.channel_id)
+    assert channel.device_key

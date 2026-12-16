@@ -40,6 +40,19 @@ Gồm: mở/đóng kênh, header trên bus trống cho `NO_RESPONSE`, và đo ji
 
 Bấm **Connect…**, **Scan hardware**, chọn kênh VN1611, vai trò, baud, chọn file LDF, bấm Connect rồi Start.
 
+## Giai đoạn 1 (lõi nhiều network): thử lại để chắc không có gì hỏng
+
+Giai đoạn 1 thay phần lõi bên dưới (Session thành Measurement với một network LIN), giao diện vẫn như cũ. Cần chạy lại trên VN1611 để xác nhận hành vi không đổi:
+
+1. Mở app, **Connect…** → **Scan hardware**, chọn kênh LIN của VN1611, Role = Master, chọn file LDF, bấm Connect.
+2. **Start**. Schedule từ LDF chạy, Trace hiện frame, thanh trạng thái ghi `Running · Master · 19200 bit/s · <tên kênh>`.
+3. Trong **Responder**, bật trả lời cho một frame của slave. Frame đó xuất hiện trong Trace với data đã đặt.
+4. **Stop**, rồi **Start** lại ngay. Chạy tiếp bình thường, không báo "In use".
+5. **Stop**, rồi **Disconnect**. Mở CANoe (hoặc Vector Hardware Config): CANoe phải dùng được channel LIN đó.
+6. Đóng CANoe, Connect lại trong app: phải được.
+
+Nếu bước nào khác bản trước (PR #17), chụp màn hình thanh trạng thái và thông báo lỗi rồi gửi lại.
+
 ## Những điều chưa kiểm chứng được (cần xem kết quả thật)
 
 Prototype các hàm `xlLin*` (SetChannelParams, SetDLC, SetChecksum, SetSlave, SwitchSlave, SendRequest, WakeUp) được viết theo tài liệu Vector nhưng chưa đối chiếu được với `vxlapi.h`. Nếu một hàm báo lỗi hoặc treo, đó là nơi cần sửa trước tiên (file `src/bm_hw/vector/xlapi.py`).

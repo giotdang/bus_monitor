@@ -177,7 +177,7 @@ def test_filter_config_converts_to_trace_filter() -> None:
             "appears twice",
         ),
         ({"responses": {"a": 1}}, "responses: expected a list"),
-        ([1, 2], "project: expected an object"),
+        ([1, 2], "file: expected an object"),
     ],
 )
 def test_invalid_documents_name_the_problem(doc: Any, message: str) -> None:
