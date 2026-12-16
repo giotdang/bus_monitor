@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QFileDialog,
     QFormLayout,
-    QLabel,
     QLineEdit,
     QMainWindow,
     QMenu,
@@ -37,18 +36,18 @@ from bm_app.measurement import (
     ConnectReport,
     Measurement,
     MeasurementState,
-    NetworkRuntime,
     NetworkState,
 )
 from bm_app.registry import NetworkSetupError, ScanResult, create_bus_for_network, scan_channels
 from bm_app.settings import load_recent
 from bm_app.workspace import CONFIG_SUFFIX, Workspace
 from bm_core.config import ConfigError, MeasurementConfig, TraceWindowConfig
-from bm_core.types import BusEvent, Role
+from bm_core.types import BusEvent
 from bm_gui.network_setup import NetworkSetupDialog
 from bm_gui.responder_dock import ResponderDock
 from bm_gui.scheduler_dock import SchedulerDock
 from bm_gui.stats_dock import StatsDock
+from bm_gui.status_bar import NetworkStatusBar
 from bm_gui.trace_dock import TraceDock
 
 DRAIN_INTERVAL_MS = 50
@@ -80,8 +79,9 @@ class MainWindow(QMainWindow):
         self._measurement: Measurement | None = None
 
         self._build_actions()
-        self._status = QLabel("")
+        self._status = NetworkStatusBar(self)
         self.statusBar().addWidget(self._status, 1)
+        self._failed: dict[int, str] = {}  # reasons from the last prepare / Start
 
         self.docks: dict[str, QDockWidget] = {}
         for title in DOCK_TITLES:
@@ -281,7 +281,7 @@ class MainWindow(QMainWindow):
                 old.disconnect()
         measurement = Measurement(self.workspace.config, bus_factory=self._bus_factory)
         try:
-            measurement.prepare()
+            self._failed = dict(measurement.prepare().failed)
         except NetworkSetupError as exc:  # e.g. two networks on one channel
             self._warn("Network setup", str(exc))
         self._measurement = measurement
@@ -305,6 +305,7 @@ class MainWindow(QMainWindow):
             return
         try:
             report = m.start()
+            self._failed = dict(report.failed)
         except Exception as exc:  # backend errors are shown, not raised into the event loop
             self._update_state()
             self._critical("Start", str(exc))
@@ -386,7 +387,7 @@ class MainWindow(QMainWindow):
                 runtime.definition = dataclasses.replace(runtime.definition, name=net.name)
         else:
             try:
-                m.prepare(config)
+                self._failed = dict(m.prepare(config).failed)
             except NetworkSetupError as exc:
                 self._warn("Network setup", str(exc))
             self.measurement_changed.emit(m)
@@ -507,27 +508,7 @@ class MainWindow(QMainWindow):
         self.open_action.setEnabled(not running)
         self.recent_menu.setEnabled(not running)
         self._update_title()
-        measurement = self._measurement
-        if measurement is None or not measurement.networks:
-            self._status.setText("No active network: open Network setup")
-            return
-        self._status.setText(
-            " | ".join(self._network_status(r) for r in measurement.networks.values())
-        )
-
-    def _network_status(self, runtime: NetworkRuntime) -> str:
-        state = {
-            NetworkState.DISCONNECTED: "Stopped",
-            NetworkState.CONNECTED: "Stopped",
-            NetworkState.RUNNING: "Running",
-            NetworkState.ERROR: f"Error: {runtime.last_error}",
-        }[runtime.state]
-        parts = [runtime.name, state]
-        lin = runtime.lin_config
-        if lin is not None:
-            parts.append("Master" if lin.role is Role.MASTER else "Slave")
-            parts.append(f"{lin.baudrate} bit/s")
-        return " · ".join(parts)
+        self._status.update_from(self._measurement, self._failed)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if not self.confirm_discard():

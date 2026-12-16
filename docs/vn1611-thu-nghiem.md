@@ -38,7 +38,9 @@ Gồm: mở/đóng kênh, header trên bus trống cho `NO_RESPONSE`, và đo ji
 .venv\Scripts\bus-monitor
 ```
 
-Bấm **Connect…**, **Scan hardware**, chọn kênh VN1611, vai trò, baud, chọn file LDF, bấm Connect rồi Start.
+Từ giai đoạn 4, app không còn nút Connect/Disconnect. Bấm **Network setup…**, chọn network (lần đầu app tự tạo `LIN1` từ lựa chọn Connect cũ), ở nút **Channel** bấm **Scan hardware** rồi chọn kênh VN1611, ở nút **Databases** thêm file LDF, bấm OK rồi **Start** (F9). **Stop** (F10 hoặc Esc) nhả mọi channel.
+
+Các mục giai đoạn 1 đến 3 bên dưới viết cho giao diện cũ; với bản mới, thay "Connect" bằng các bước ở trên.
 
 ## Giai đoạn 1 (lõi nhiều network): thử lại để chắc không có gì hỏng
 
@@ -120,6 +122,56 @@ pytest -m hil tests\hil
 ### Thay đổi về thời gian LIN
 
 Từ giai đoạn 3, LIN không còn reset đồng hồ thiết bị khi Start (`XL_ACTIVATE_RESET_CLOCK`), vì việc đó làm lệch đồng hồ của CAN trên cùng VN1611. Thời gian event LIN được tính từ `xlGetSyncTime` đọc ngay trước khi kích hoạt channel. Nếu thời gian trong Trace LIN trông sai (âm, nhảy lớn), hãy báo lại.
+
+## Giai đoạn 4 (Network setup, Start/Stop kiểu CANoe)
+
+Giao diện mới chạy giống measurement của CANoe:
+
+- **Network setup…** mở cây `Networks > CAN Networks / LIN Networks > network > Channel, Databases`. Mỗi network có ô **Active**. Network Inactive không chạy.
+- **Start** (F9) chiếm và kích hoạt channel của mọi network Active. Network nào không mở được thì hiện trong một hộp thoại tổng hợp, các network khác vẫn chạy.
+- **Stop** (F10 hoặc Esc) dừng và **nhả mọi channel**. Trace giữ nguyên đến lần Start sau. Responder, Scheduler vẫn sửa được khi đã Stop, thay đổi áp dụng ở lần Start sau.
+- Thanh trạng thái có một nhãn cho mỗi network Active: chấm xám là đã dừng, xanh là đang chạy, đỏ là lỗi (di chuột vào để xem lý do).
+- **Open…**, **Save**, **Save as…** và **File → Recent** làm việc với file `.bmcfg`. Mở app thì nạp lại file gần nhất nhưng không tự Start.
+
+`tools/run_config.py` vẫn giữ để đo không cần giao diện (xem mục giai đoạn 3).
+
+### AT-01: tạo cấu hình, lưu, mở lại
+
+Chạy được với backend ảo (`simulated`), không cần phần cứng.
+
+1. **Network setup…**. Bấm **Add CAN** hai lần và **Add LIN** một lần. Đổi tên thành `Body_CAN`, `Chassis_CAN`, `Seat_LIN`.
+2. Ở từng network, chọn nút **Channel** rồi chọn kênh (với backend ảo: `Virtual CAN 1`, `Virtual CAN 2`, `Virtual bus 1`). Kênh đã gắn cho network khác hiện mờ, có chữ `used by …`.
+3. `Body_CAN`: bitrate 500000, bật **CAN FD**, data bitrate 2000000. Ở **Databases** thêm `samples/demo_body.dbc`. `Seat_LIN`: thêm `samples/demo_lin22.ldf`.
+4. OK, **Save as…** đặt tên `at01.bmcfg`. Đóng app.
+5. Mở app: cấu hình `at01.bmcfg` được nạp lại (tiêu đề cửa sổ có tên file), chưa Start. Mở **Network setup…** kiểm tra mọi thông số còn đúng.
+6. Sửa một thông số, đóng app: app hỏi Save / Discard / Cancel. Chọn Cancel thì app không đóng.
+
+### AT-04: CAN và LIN cùng chạy trên VN1611
+
+Cần VN1611 (một CAN FD và một LIN) nối với bus thật hoặc ECU.
+
+1. Network setup: một CAN network trên kênh CAN của VN1611 và một LIN network trên kênh LIN của VN1611, mỗi network có database tương ứng.
+2. **Start**. Trace chung hiện frame của cả hai network, cột **Network** có màu riêng cho từng network. Cột ID: CAN `0x1A0`, CAN 29-bit `0x18DAF110x`, LIN `0x21`.
+3. Xem thời gian trong Trace: các event của hai network xen kẽ nhau theo thời gian, không có đoạn nhảy lùi lớn. Nếu thấy event của một network luôn đến trễ một khoảng cố định, chụp màn hình gửi lại.
+4. **Stop**. Mở CANoe: CANoe dùng được cả hai kênh. Đóng CANoe, **Start** lại trong app: phải được.
+5. Bỏ chọn **Active** của network CAN (Network setup), **Start**: chỉ LIN chạy, nhãn CAN không còn trên thanh trạng thái.
+
+### AT-08: hai DBC trùng ID
+
+Chạy được với backend ảo.
+
+1. Tạo hai file DBC cùng định nghĩa ID `0x1A0` (ví dụ chép `samples/demo_body.dbc` thành `body_ext.dbc` rồi đổi tên message).
+2. Network setup, network CAN, nút **Databases**: thêm cả hai file. File thứ hai có dấu ⚠ trong cây, khung bên dưới có cảnh báo nêu `0x1A0` và tên hai file. File đứng trước thắng.
+3. Dùng **Up**/**Down** đổi thứ tự, OK, Start: Trace decode theo file đứng đầu.
+
+### AT-12: Trace thêm và Clear
+
+Chạy được với backend ảo.
+
+1. Cấu hình có ít nhất một CAN và một LIN. **View → New Trace window…**, đặt tên `LIN only`, chỉ chọn network LIN.
+2. **Start**. Trace chính hiện mọi network, `LIN only` chỉ hiện LIN. Nút **Networks** trong mỗi Trace cũng lọc được.
+3. Bấm **Clear** ở `LIN only`: mọi Trace cùng trống, bộ đếm ở Signals & statistics về 0.
+4. **Save**, đóng app, mở lại: cửa sổ `LIN only` và bộ lọc của nó được mở lại.
 
 ## Những điều chưa kiểm chứng được (cần xem kết quả thật)
 
