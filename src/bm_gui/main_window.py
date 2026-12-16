@@ -15,9 +15,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
+from PySide6.QtGui import QAction, QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDockWidget,
@@ -27,6 +30,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -125,9 +129,10 @@ class MainWindow(QMainWindow):
         self.save_action = QAction("Save", self)
         self.save_as_action = QAction("Save as…", self)
         self.start_action.setShortcut(QKeySequence(Qt.Key.Key_F9))
-        self.stop_action.setShortcuts(
-            [QKeySequence(Qt.Key.Key_F10), QKeySequence(Qt.Key.Key_Escape)]
-        )
+        self.stop_action.setShortcut(QKeySequence(Qt.Key.Key_F10))
+        # Esc also stops, but not while the user is typing (there Esc cancels the edit)
+        self._esc_stop = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        self._esc_stop.activated.connect(self._escape_pressed)
         self.open_action.setShortcut(QKeySequence.StandardKey.Open)
         self.save_action.setShortcut(QKeySequence.StandardKey.Save)
         self.start_action.setToolTip("Start the measurement on every Active network (F9)")
@@ -311,9 +316,20 @@ class MainWindow(QMainWindow):
             self._critical("Start", str(exc))
             return
         self._timer.start()
+        for dock in self.trace_docks:  # Start cleared the trace: Fixed rows start over too
+            dock.reset_view()
+        self.stats_dock.clear()
         self._update_state()
         if report.failed or report.warnings:
             self._warn("Start", self._report_text(report))
+
+    def _escape_pressed(self) -> None:
+        focus = QApplication.focusWidget()
+        if isinstance(focus, (QLineEdit, QAbstractSpinBox, QTextEdit, QComboBox)):
+            if isinstance(focus, QLineEdit):
+                focus.clearFocus()
+            return
+        self.stop_measurement()
 
     def stop_measurement(self) -> None:
         m = self._measurement
@@ -363,14 +379,15 @@ class MainWindow(QMainWindow):
             self.workspace.config, running=self._running(), scan=self._scan, parent=self
         )
         if dialog.exec() == NetworkSetupDialog.DialogCode.Accepted:
-            self.apply_config(dialog.result_config())
+            self.apply_config(dialog.result_config(), reload=dialog.reloaded)
 
-    def apply_config(self, config: MeasurementConfig) -> None:
+    def apply_config(self, config: MeasurementConfig, *, reload: set[int] | None = None) -> None:
         """Use an edited configuration. While running only database files (and names) can
         have changed: they are reloaded on the running networks (NET-11). When stopped,
         the networks are prepared again."""
+        reload = reload or set()  # networks the user reloaded in Network setup
         old = self.workspace.config
-        if config == old:
+        if config == old and not reload:
             return
         self.workspace.replace_config(config)
         m = self._measurement
@@ -384,6 +401,8 @@ class MainWindow(QMainWindow):
                     continue
                 if runtime.definition.databases != net.databases:
                     m.set_network_databases(net.id, net.databases)
+                elif net.id in reload:
+                    m.reload_databases(net.id)
                 runtime.definition = dataclasses.replace(runtime.definition, name=net.name)
         else:
             try:

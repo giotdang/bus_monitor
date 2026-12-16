@@ -174,6 +174,8 @@ class NetworkEditor:
             notes = []
             if info.in_use:
                 notes.append("In use")
+            elif info.active:
+                notes.append("Active on bus")  # a hint only: Start finds out for sure
             if net.kind is BusKind.CAN and not info.fd_capable:
                 notes.append("no CAN FD")  # still allowed: the driver refuses FD at Start
             choices.append(ChannelChoice(info.ref, info.device, True, ", ".join(notes)))

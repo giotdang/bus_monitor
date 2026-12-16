@@ -451,6 +451,27 @@ class Measurement:
             self._state = MeasurementState.STOPPED
             return ConnectReport(failed, warnings)
 
+    def _retry_failed_networks(self) -> dict[int, str]:
+        """Build again the networks whose setup failed (e.g. an LDF fixed on disk since)."""
+        warnings: dict[int, str] = {}
+        for nid in list(self._prepare_failed):
+            try:
+                net = self.config.network(nid)
+                runtime = self._build_network(net)
+            except Exception as exc:
+                self._prepare_failed[nid] = str(exc) or type(exc).__name__
+                continue
+            del self._prepare_failed[nid]
+            self.networks[nid] = runtime
+            notes = [f"{net.name}: {issue}" for issue in runtime.database.issues]
+            try:
+                self._apply_lin_state(runtime)
+            except Exception as exc:
+                notes.append(f"{net.name}: setup not restored: {exc}")
+            if notes:
+                warnings[nid] = "\n".join(notes)
+        return warnings
+
     def _drop_runtimes(self) -> None:
         for runtime in self.networks.values():
             with contextlib.suppress(Exception):  # already released by stop()
@@ -518,6 +539,8 @@ class Measurement:
             warnings: dict[int, str] = {}
             if self._state is MeasurementState.IDLE:
                 warnings = dict(self.prepare().warnings)
+            else:
+                warnings = self._retry_failed_networks()
             failed = dict(self._prepare_failed)
             if not self.networks:
                 detail = "\n".join(failed.values())

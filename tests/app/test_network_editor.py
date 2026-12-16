@@ -175,3 +175,14 @@ def test_database_issues_report_duplicate_ids(tmp_path: Path) -> None:
     assert "0x1A0" in text
     assert "body.dbc" in text
     assert "body_ext.dbc" in text
+
+
+def test_channel_active_on_bus_is_noted() -> None:
+    ed = editor(net(1, "Body"))
+    busy = ChannelInfo(
+        "vector", "5", "VN1610 5", roles=(), active=True,
+        bus_kinds=frozenset({BusKind.CAN}), fd_capable=True,
+    )  # fmt: skip
+    (choice,) = ed.channel_choices(1, ScanResult([busy]))
+    assert choice.enabled
+    assert choice.note == "Active on bus"

@@ -37,7 +37,7 @@ def test_window_has_four_docks_and_canoe_toolbar(qapp: QApplication) -> None:
 def test_f9_starts_and_f10_stops(qapp: QApplication) -> None:
     window = MainWindow(sim_workspace())
     assert window.start_action.shortcut() == QKeySequence("F9")
-    assert {s.toString() for s in window.stop_action.shortcuts()} == {"F10", "Esc"}
+    assert window.stop_action.shortcut().toString() == "F10"
     window.start_action.trigger()
     assert window.measurement is not None
     assert window.measurement.state is MeasurementState.RUNNING
@@ -233,4 +233,86 @@ def test_one_network_failing_keeps_timer_running(qapp: QApplication) -> None:
     assert m.runtime(1).state is NetworkState.ERROR
     assert m.runtime(2).state is NetworkState.RUNNING
     window.stop_measurement()
+    window.close()
+
+
+# ---------------------------------------------------------------- final review fixes
+
+
+def test_start_clears_fixed_rows_of_every_trace(qapp: QApplication) -> None:
+    from bm_core.types import EventKind, LinEvent
+
+    window = MainWindow(sim_workspace())
+    extra = window.new_trace_window("Second", None)
+    window.start_measurement()
+    events = [LinEvent(1000, EventKind.NO_RESPONSE, 0x21, network=1)]
+    window.measurement.trace.extend(events)  # type: ignore[union-attr]
+    window.events_drained.emit(events)
+    assert window.trace_dock.fixed_view.model().rowCount() == 1
+    window.stop_measurement()
+    assert extra.fixed_view.model().rowCount() == 1  # kept until the next Start
+    window.start_measurement()
+    for dock in window.trace_docks:
+        assert dock.fixed_view.model().rowCount() == 0
+    window.stop_measurement()
+    window.close()
+
+
+def test_reload_in_network_setup_reaches_running_measurement(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    from .support import SAMPLE
+
+    ldf = tmp_path / "seat.ldf"
+    ldf.write_text(SAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    window = MainWindow(sim_workspace(sim_network(1, databases=(str(ldf),))))
+    window.start_measurement()
+    m = window.measurement
+    assert m is not None
+    ldf.write_text(
+        SAMPLE.read_text(encoding="utf-8").replace("Light_Lux", "Lux_B"), encoding="utf-8"
+    )
+    window.apply_config(window.workspace.config, reload={1})  # Reload pressed, then OK
+    names = {s for f in m.runtime(1).database.frames() for s in f.signals}
+    assert "Lux_B" in names
+    assert m.state is MeasurementState.RUNNING
+    window.stop_measurement()
+    window.close()
+
+
+def test_start_retries_network_that_failed_to_prepare(
+    qapp: QApplication, tmp_path: Path, dialogs: Dialogs
+) -> None:
+    from .support import SAMPLE
+
+    ldf = tmp_path / "late.ldf"
+    window = MainWindow(
+        sim_workspace(sim_network(1), sim_network(2, "virtual-1", databases=(str(ldf),)))
+    )
+    m = window.measurement
+    assert m is not None
+    assert 2 not in m.networks  # the LDF does not exist yet
+    ldf.write_text(SAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    window.start_measurement()
+    assert m.runtime(2).state is NetworkState.RUNNING
+    assert "LIN2" not in dialogs.text()
+    window.stop_measurement()
+    window.close()
+
+
+def test_escape_in_a_text_box_does_not_stop(qapp: QApplication) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window = MainWindow(sim_workspace())
+    window.show()
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    window.start_measurement()
+    window.trace_dock._filter.setFocus()
+    QTest.keyClick(window.trace_dock._filter, Qt.Key.Key_Escape)
+    assert window._running()
+    window.trace_dock.scroll_view.setFocus()
+    QTest.keyClick(window.trace_dock.scroll_view, Qt.Key.Key_Escape)
+    assert not window._running()  # Esc elsewhere still stops
     window.close()

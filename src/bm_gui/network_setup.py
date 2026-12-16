@@ -69,6 +69,8 @@ class NetworkSetupDialog(QDialog):
         self._scan = ScanResult()
         self._issues: dict[tuple[int, tuple[str, ...]], list[DatabaseIssue]] = {}
         self._current: tuple[str, int, str] = ("root", 0, "")
+        #: networks whose files the user reloaded: the main window reloads them on OK
+        self.reloaded: set[int] = set()
         self._loading = False  # True while widgets are filled from the config
 
         self.locked_label = QLabel(LOCKED_TEXT)
@@ -588,6 +590,7 @@ class NetworkSetupDialog(QDialog):
 
     def _reload_databases(self) -> None:
         nid = self._current[1]
+        self.reloaded.add(nid)
         self._issues = {k: v for k, v in self._issues.items() if k[0] != nid}
         self._rebuild_tree()
 
