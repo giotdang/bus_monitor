@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Mục tiêu:** Người dùng tạo, sửa, lưu và mở một cấu hình gồm nhiều network CAN và LIN ngay trong app. Họ Connect, Start và xem mọi network trong Trace chung, Trace thêm, thanh trạng thái và các dock. Sau giai đoạn này không còn phải viết file `.bmcfg` bằng tay.
+**Mục tiêu:** Người dùng tạo, sửa, lưu và mở một cấu hình gồm nhiều network CAN và LIN ngay trong app. Họ bấm Start/Stop như measurement của CANoe và xem mọi network trong Trace chung, Trace thêm, thanh trạng thái và các dock. Sau giai đoạn này không còn phải viết file `.bmcfg` bằng tay.
 
 **Kiến trúc:**
 - Logic sửa cấu hình nằm trong `bm_app` (không Qt):
@@ -14,6 +14,11 @@
   - ô chọn network trong các dock;
   - nhãn trạng thái cho từng network.
 - Connect dialog và `bm_app/connection.py` bị bỏ. Network setup thay chỗ của chúng.
+- **Measurement kiểu CANoe (Chi chọn 2026-12-17):** không còn nút Connect/Disconnect.
+  - Mỗi network có trạng thái **Active/Inactive**, độc lập với nhau. Trường `NetworkDef.enabled` mang ý nghĩa này; trên giao diện ghi là `Active`.
+  - **Start** mở và kích hoạt channel của mọi network Active. Network nào không mở được (ví dụ CANoe đang giữ) được báo trong bảng tổng hợp, các network khác vẫn chạy.
+  - **Stop** dừng monitor, dừng schedule LIN và frame CAN chu kỳ, rồi **nhả mọi channel** (port và driver). Trace và bộ đếm vẫn giữ tới lần Start sau.
+  - Giữa hai lần chạy, các dock vẫn sửa được (dòng Responder, schedule đã chọn…) và được áp dụng ở lần Start sau.
 - Thứ tự Trace giữa các network giữ như hiện tại: mỗi lượt drain sắp theo thời gian rồi nối vào Trace, không giữ event lại (Chi đồng ý 2026-12-17). `Measurement.drain` vẫn là chỗ duy nhất quyết định thứ tự. Vì vậy sau này có thể thêm watermark mà không phải sửa GUI.
 
 **Tech stack:** Python 3.12, PySide6-Essentials, pytest + `QT_QPA_PLATFORM=offscreen`. Không thêm phụ thuộc mới.
@@ -28,24 +33,51 @@
 - Giữ mọi ràng buộc của kế hoạch tổng. Mỗi task là một commit trong một PR tách từ `main`. Chữ trên giao diện và thông báo lỗi bằng tiếng Anh.
 - Baseline: 493 test pass (2026-12-17, sau PR #21).
 - `bm_app` không import Qt (contract import-linter đã có). Mọi quy tắc có thể test được mà không cần cửa sổ thì đặt trong `bm_app`.
-- Stop chỉ dừng monitor. Disconnect mới nhả channel (Q5).
-- Sửa thông số bus (channel, loại, bitrate, role…) khi đang Connected thì bị chặn và có thông báo. Thêm, bớt hay đổi thứ tự database thì luôn được phép (NET-11).
+- Quy tắc Q5 cũ (Stop giữ channel, Disconnect mới nhả) được thay bằng: Stop nhả mọi channel, kể cả khi một bước dừng bị lỗi (`atexit` vẫn đóng mọi bus khi app thoát).
+- Sửa thông số bus (channel, loại, bitrate, role, Active) khi measurement đang chạy thì bị chặn và có thông báo. Thêm, bớt hay đổi thứ tự database thì luôn được phép (NET-11).
 - Tên network không rỗng và không trùng, so sánh không phân biệt hoa thường (NET-04). Tên mặc định là `CAN1`, `CAN2`… và `LIN1`, `LIN2`… không trùng (NET-02).
 - Một channel chỉ gắn một network (NET-05). `validate_networks` đã kiểm việc này, editor dùng lại.
 - Màu network: một bảng 8 màu cố định theo thứ tự network. Network thứ 9 quay vòng về màu đầu.
 - Phím tắt: F9 = Start, F10 và Esc = Stop (MEA-08, design §5.10).
-- Mở app thì nạp lại cấu hình gần nhất nhưng **không** tự Connect (CFG-06). Recent có tối đa 8 file.
+- Mở app thì nạp lại cấu hình gần nhất nhưng **không** tự Start (CFG-06). Recent có tối đa 8 file.
 - Lần đầu chạy, khi chưa có cấu hình nào, app tạo network `LIN1` từ Connect settings cũ trong `settings.json` (CFG-05). Hàm `network_from_connect_settings` đã có sẵn.
 
 ## Điểm cần review kỹ
 
-1. **Sửa cấu hình khi đang Connected.** Thông số bus của mọi network bị khóa và có dòng giải thích. Danh sách database vẫn sửa được và Reload chạy ngay trên network đang chạy. Bấm OK không được làm mất measurement đang chạy. Test ở Task 4.2: `test_bus_params_locked_while_connected`. Test ở Task 4.3: `test_database_change_while_running_keeps_measurement`.
+1. **Sửa cấu hình khi measurement đang chạy.** Thông số bus của mọi network bị khóa và có dòng giải thích. Danh sách database vẫn sửa được và Reload chạy ngay trên network đang chạy. Bấm OK không được làm mất measurement đang chạy. Test ở Task 4.2: `test_bus_params_locked_while_running`. Test ở Task 4.3: `test_database_change_while_running_keeps_measurement`.
 2. **Channel không còn tìm thấy hoặc đang bị app khác giữ.** Network vẫn giữ channel đó, hiện `(not found)` hoặc `In use`. Lưu file không làm mất channel. Test ở Task 4.1: `test_channel_choices_mark_used_in_use_and_missing`.
 3. **Đóng app hoặc mở file khác khi có thay đổi chưa lưu.** App hỏi Save, Discard hoặc Cancel. Chọn Cancel thì mọi thứ giữ nguyên. Test ở Task 4.3: `test_unsaved_changes_prompt_and_cancel_keeps_state`.
 4. **Trace thêm khi ring quay vòng và khi Clear.** Mỗi Trace có view riêng. Clear làm mọi Trace trống (TR-19, AT-12). Ring đầy không làm Trace nào reset. Test ở Task 4.5: `test_clear_empties_every_trace_window`.
 5. **Fixed mode với CAN và LIN cùng ID.** CAN `0x21` và LIN `0x21` trên hai network là hai dòng khác nhau. CAN 11-bit `0x100` và 29-bit `0x100` cũng là hai dòng (TR-16). Test ở Task 4.4: `test_fixed_rows_keyed_by_network_and_id`.
 
 ---
+
+### Task 4.0: Measurement chạy theo kiểu CANoe (Start chiếm, Stop nhả)
+
+**Files:**
+- Modify: `src/bm_app/measurement.py`, `tools/run_config.py`
+- Test: `tests/app/test_measurement.py`
+
+**Interfaces:**
+- Produces:
+  - `Measurement.prepare() -> ConnectReport`: dựng `NetworkRuntime` cho mọi network Active mà **không** mở bus. Database được nạp ở bước này. Lỗi cấu hình (không có channel, backend không có, LDF đầu tiên lỗi) được báo trong `failed`, các network khác vẫn được dựng. Gọi lại khi cấu hình đổi thì dựng lại.
+  - `Measurement.start()`: mở bus (nếu chưa mở), áp dụng dòng Responder, kích hoạt, rồi chạy. Network mở lỗi được báo trong `ConnectReport.failed` và ở trạng thái ERROR; các network khác vẫn chạy. Lần Start sau thử mở lại network lỗi.
+  - `Measurement.stop()`: với từng network: dừng scheduler và cyclic, deactivate, rồi `bus.close()`. Mỗi bước chạy kể cả khi bước trước lỗi; lỗi đầu tiên được ném ra ở cuối. Runtime vẫn còn để dock sửa tiếp.
+  - Trạng thái `MeasurementState`: `IDLE` (chưa prepare), `STOPPED` (đã prepare, mọi channel đã nhả), `RUNNING`.
+  - `connect()` và `disconnect()` cũ được giữ cho `tools/run_config.py` và test: `connect()` = `prepare()` rồi mở bus, `disconnect()` = `stop()` rồi bỏ mọi runtime.
+
+**Các bước:**
+- [ ] **Step 1: Viết test**
+  - `test_prepare_opens_no_channel`: bus giả ghi lại lệnh `open`; sau `prepare` chưa có lệnh nào.
+  - `test_stop_releases_every_channel_and_keeps_runtimes`: sau Stop mọi bus ở trạng thái CLOSED, `runtime(1).responder` vẫn còn và giữ dòng đã đặt.
+  - `test_start_reports_network_that_cannot_open_and_runs_others`.
+  - `test_stop_closes_bus_even_if_deactivate_fails`.
+  - `test_responder_rows_edited_while_stopped_apply_at_next_start`.
+  - `test_restart_after_stop_reopens_channels`.
+- [ ] **Step 2:** Chạy, kỳ vọng FAIL.
+- [ ] **Step 3:** Cài đặt.
+- [ ] **Step 4:** Chạy toàn bộ test, kỳ vọng pass.
+- [ ] **Step 5:** Commit `Measurement runs like CANoe: Start claims channels, Stop releases them`.
 
 ### Task 4.1: `NetworkEditor`: logic của Network setup (không Qt)
 
@@ -56,20 +88,20 @@
 **Interfaces:**
 - Consumes: `MeasurementConfig`, `NetworkDef`, `ChannelRef`, `LinParams`, `CanParams`, `validate_networks`, `ScanResult`, `load_network_database` (để xem trước cảnh báo database).
 - Produces:
-  - `class NetworkEditor` với `__init__(config: MeasurementConfig, *, connected: bool = False)`.
+  - `class NetworkEditor` với `__init__(config: MeasurementConfig, *, running: bool = False)`.
   - Thuộc tính `config: MeasurementConfig`, cập nhật sau mỗi thao tác. Tất cả là dataclass frozen, nên mỗi thao tác tạo ra config mới.
   - `add(kind: BusKind) -> int`: trả về id mới (`max(id) + 1`) và tên mặc định không trùng. Network mới chưa có channel. LIN mặc định là `LinParams()`, CAN mặc định là `CanParams()`.
   - `remove(network_id)`, `duplicate(network_id) -> int`: bản sao lấy tên `"<name> copy"` (nếu trùng thì thêm số), không mang channel (NET-10), mang theo database.
-  - `rename(network_id, name)`, `set_channel(network_id, ref: ChannelRef | None)`, `set_params(network_id, params)`, `set_enabled(network_id, on)`, `set_databases(network_id, paths: tuple[str, ...])`. Thao tác sai thì ném `EditorError(message)` với chữ tiếng Anh.
-  - Khi `connected=True`, các thao tác `add`, `remove`, `duplicate`, `set_channel`, `set_params`, `set_enabled` ném `EditorError("Disconnect first to change bus settings")`. `rename` và `set_databases` vẫn được phép.
+  - `rename(network_id, name)`, `set_channel(network_id, ref: ChannelRef | None)`, `set_params(network_id, params)`, `set_active(network_id, on)`, `set_databases(network_id, paths: tuple[str, ...])`. Thao tác sai thì ném `EditorError(message)` với chữ tiếng Anh.
+  - Khi `running=True`, các thao tác `add`, `remove`, `duplicate`, `set_channel`, `set_params`, `set_active` ném `EditorError("Stop the measurement to change bus settings")`. `rename` và `set_databases` vẫn được phép.
   - `channel_choices(network_id, scan: ScanResult) -> list[ChannelChoice]`:
     - `ChannelChoice(ref, label, enabled, note)`;
     - chỉ gồm channel có `BusKind` đúng loại; CAN FD được phép trên channel không `fd_capable` nhưng có `note="no CAN FD"`;
     - channel đã gắn vào network khác thì `enabled=False` và `note="used by <name>"`;
-    - channel `in_use` thì `note="In use"` nhưng vẫn `enabled` (driver quyết định lúc Connect, như phase 1);
+    - channel `in_use` thì `note="In use"` nhưng vẫn `enabled` (driver quyết định lúc Start);
     - channel đang gắn mà scan không thấy thì thêm vào đầu danh sách với `note="(not found)"`.
   - `database_issues(network_id) -> list[DatabaseIssue]` đọc lại các file của network để hiện cảnh báo trùng ID (AT-08).
-  - `problems() -> list[str]`: lỗi của `validate_networks` và network bật nhưng chưa có channel (NET-06: lưu được, Connect sẽ báo).
+  - `problems() -> list[str]`: lỗi của `validate_networks` và network Active nhưng chưa có channel (NET-06: lưu được, Start sẽ báo).
 
 **Các bước:**
 - [ ] **Step 1: Viết test**
@@ -78,7 +110,7 @@
   - `test_duplicate_has_no_channel_and_keeps_databases`.
   - `test_one_channel_per_network`: `set_channel` dùng channel của network khác thì ném `EditorError` có tên network đó.
   - `test_channel_choices_mark_used_in_use_and_missing` (điểm review 2).
-  - `test_bus_settings_locked_while_connected_databases_allowed` (NET-11).
+  - `test_bus_settings_locked_while_running_databases_allowed` (NET-11).
   - `test_database_issues_report_duplicate_ids`: hai DBC tạm cùng định nghĩa `0x1A0`, kết quả có cảnh báo nêu ID và tên hai file.
 - [ ] **Step 2:** Chạy, kỳ vọng FAIL.
 - [ ] **Step 3:** Cài đặt.
@@ -94,7 +126,7 @@
 **Interfaces:**
 - Consumes: Task 4.1, `scan_channels`.
 - Produces:
-  - `class NetworkSetupDialog(QDialog)` với `__init__(config, *, connected=False, scan: Callable[[], ScanResult] = scan_channels, parent=None)` và `result_config() -> MeasurementConfig`.
+  - `class NetworkSetupDialog(QDialog)` với `__init__(config, *, running=False, scan: Callable[[], ScanResult] = scan_channels, parent=None)` và `result_config() -> MeasurementConfig`.
   - Bố cục dạng cây kiểu Simulation Setup của CANoe (Chi gửi ảnh 2026-12-17). Bên trái là cây, bên phải là thuộc tính của nút đang chọn:
     ```
     Networks
@@ -111,13 +143,13 @@
              └─ seat.ldf
     ```
     - Nút gốc `CAN Networks` / `LIN Networks`: chuột phải hoặc nút bên dưới để Add CAN / Add LIN.
-    - Nút network (● bật, ○ tắt): bên phải là Name, Enabled và thông số bus. Chuột phải có Remove, Duplicate, Enable/Disable.
+    - Nút network (● Active, ○ Inactive): bên phải là Name, ô Active và thông số bus. Chuột phải có Remove, Duplicate, Active/Inactive.
     - LIN có Role, Baudrate (1000–20000), Version. CAN có Bitrate (combo 125k/250k/500k/1M, cho nhập tay), CAN FD kèm Data bitrate (1M/2M/4M/5M/8M), Listen only.
     - Nút `Channel`: bên phải là combo channel và nút Scan hardware (hardware channel mapping).
     - Nút `Databases`: bên phải là danh sách file với Add…, Remove, Up, Down, Reload và vùng cảnh báo. Mỗi file cũng là một nút con; file có cảnh báo mang dấu ⚠.
     - Chưa có nút Nodes, Interactive Generators, Replay. Dòng gửi CAN (tương đương Interactive Generator) thêm vào cây ở giai đoạn 5.
   - Remove hỏi xác nhận (NET-03).
-  - Khi `connected`: các ô thông số bus bị tắt và có dòng `"Disconnect to change bus settings. Databases can be changed now."` (NET-11).
+  - Khi `running`: các ô thông số bus và ô Active bị tắt, có dòng `"Stop the measurement to change bus settings. Databases can be changed now."` (NET-11).
   - OK bị chặn khi `rename` lỗi; lỗi hiện ngay cạnh ô Name.
   - Scan chạy lúc mở hộp thoại và khi bấm Scan hardware. Lỗi scan của một backend hiện dạng chữ, không chặn hộp thoại.
 
@@ -155,12 +187,13 @@
     - `replace_config(config)` đánh dấu `dirty`;
     - `capture(measurement)`: lấy trạng thái đang chạy vào config trước khi lưu (dòng Responder, node mô phỏng, schedule đang chọn của từng network LIN; `can_send` giữ nguyên vì dock CAN Send làm ở giai đoạn 5).
   - `MainWindow`:
-    - Thanh công cụ theo GUI-03: `Network setup…`, `Connect`, `Disconnect`, `Start`, `Stop`, `Open…`, `Save`. Menu File có thêm `Save as…` và `Recent`.
-    - Connect chạy `Measurement(workspace.config).connect()` mà không mở hộp thoại. Nếu `ConnectReport` có `failed` hoặc `warnings` thì hiện một hộp thoại tổng hợp, mỗi network một dòng (MEA-01; việc mang sang từ phase 1).
-    - Đổi cấu hình khi đang Connected (chỉ database, theo NET-11) thì gọi `measurement.set_network_databases`. Measurement không bị tạo lại.
+    - Thanh công cụ: `Network setup…`, `Start`, `Stop`, `Open…`, `Save` (GUI-03 bỏ Connect/Disconnect theo quyết định của Chi). Menu File có thêm `Save as…` và `Recent`.
+    - Cấu hình mở ra hoặc vừa sửa xong thì gọi `Measurement.prepare()` (không chiếm channel), để các dock có runtime để sửa.
+    - Start gọi `measurement.start()`. Nếu `ConnectReport` có `failed` hoặc `warnings` thì hiện một hộp thoại tổng hợp, mỗi network một dòng (MEA-01; việc mang sang từ phase 1). Stop gọi `measurement.stop()`.
+    - Đổi database khi đang chạy (NET-11) thì gọi `measurement.set_network_databases`. Measurement không bị tạo lại. Đổi thông số bus khi đã Stop thì dựng lại bằng `prepare()`, giữ trạng thái dock qua `capture`.
     - Tiêu đề cửa sổ `Bus Monitor — <file>` kèm `*` khi chưa lưu.
     - Đóng app hoặc Open khi `dirty` thì hỏi Save / Discard / Cancel (CFG-07).
-    - Mở app nạp `last_config` nếu file còn, nếu không thì `new_default`. Không tự Connect (CFG-06).
+    - Mở app nạp `last_config` nếu file còn, nếu không thì `new_default`. Không tự Start (CFG-06).
     - `window_state` (bố cục dock) lưu vào cấu hình khi Save và khôi phục khi Open.
     - F9 Start, F10 và Esc Stop.
 
@@ -168,16 +201,17 @@
 - [ ] **Step 1: Viết test**
   - App: `test_first_run_builds_lin1_from_old_settings`, `test_save_open_roundtrip_marks_clean_and_updates_recent` (Recent tối đa 8, không trùng), `test_open_v1_project_file`, `test_capture_takes_responder_rows_and_schedule`.
   - GUI:
-    - `test_connect_uses_workspace_config_and_reports_failures`: một network lỗi (backend không tồn tại) hiện trong hộp thoại tổng hợp, network kia vẫn Connected.
+    - `test_start_uses_workspace_config_and_reports_failures`: một network lỗi (backend không tồn tại) hiện trong hộp thoại tổng hợp, network kia vẫn chạy.
+    - `test_stop_releases_channels_and_docks_stay_editable`.
     - `test_database_change_while_running_keeps_measurement` (điểm review 1).
     - `test_unsaved_changes_prompt_and_cancel_keeps_state` (điểm review 3).
     - `test_f9_starts_and_f10_stops`.
-    - `test_startup_loads_last_config_without_connecting`.
+    - `test_startup_loads_last_config_without_starting`.
     - Chuyển các test còn giá trị từ `test_connection.py` và từ phần Connect dialog của `test_main_window.py`, ví dụ test channel in use báo lỗi rõ ràng.
 - [ ] **Step 2:** Chạy, kỳ vọng FAIL.
 - [ ] **Step 3:** Cài đặt. Xóa Connect dialog và `connection.py`.
 - [ ] **Step 4:** Chạy toàn bộ test, kỳ vọng pass.
-- [ ] **Step 5:** Commit `Open, save and connect whole configurations; Network setup replaces the Connect dialog`.
+- [ ] **Step 5:** Commit `Open, save and run whole configurations; Network setup replaces the Connect dialog`.
 
 ### Task 4.4: Trace hiển thị CAN và nhiều network
 
@@ -278,8 +312,8 @@
   - `NetworkStatusBar(QWidget)` có `update_from(measurement, config)`. Mỗi network một nhãn (MEA-06):
     - CAN: `Body_CAN ● 2140 fr/s 38%`;
     - LIN: `Seat_LIN ● Master 19200`.
-  - Chấm màu: xám là chưa Connect, vàng là Connected nhưng đã dừng, xanh là đang chạy, đỏ là lỗi. Di chuột vào nhãn lỗi thì hiện `last_error`.
-  - Network tắt không có nhãn. Network bật mà Connect lỗi có nhãn đỏ, tooltip là lý do từ `ConnectReport`.
+  - Chấm màu: xám là đã dừng, xanh là đang chạy, đỏ là lỗi. Di chuột vào nhãn lỗi thì hiện `last_error`.
+  - Network Inactive không có nhãn. Network Active mà Start không mở được có nhãn đỏ, tooltip là lý do từ `ConnectReport`.
   - Tài liệu: mục "Giai đoạn 4" trong `docs/vn1611-thu-nghiem.md`:
     - AT-01: tạo cấu hình 3 network bằng Network setup, Save, đóng app, Open lại;
     - AT-04: CAN và LIN cùng chạy trên VN1611, xem thứ tự trong Trace chung;
@@ -289,7 +323,7 @@
 
 **Các bước:**
 - [ ] **Step 1: Viết test**
-  - `test_label_per_enabled_network_with_state_color`.
+  - `test_label_per_active_network_with_state_color`.
   - `test_failed_network_tooltip_shows_reason`.
   - `test_can_label_shows_frames_per_second_and_load`.
 - [ ] **Step 2:** Chạy, kỳ vọng FAIL.
@@ -303,7 +337,7 @@
 
 - `QT_QPA_PLATFORM=offscreen uv run --no-sync pytest -q -m "not hil"`: mọi test pass, nhiều hơn 493.
 - Lint sạch. Import-linter giữ 5 contract.
-- Chạy thử app trên Linux offscreen bằng một script ngắn: mở cấu hình có 1 LIN ảo và 2 CAN ảo, Connect, Start trong 2 giây, Stop, Save, Open lại. Không có exception. Chụp ảnh cửa sổ để gửi Chi xem bố cục.
+- Chạy thử app trên Linux offscreen bằng một script ngắn: mở cấu hình có 1 LIN ảo và 2 CAN ảo, Start trong 2 giây, Stop, Save, Open lại. Không có exception. Chụp ảnh cửa sổ để gửi Chi xem bố cục.
 - Cổng của lộ trình: Chi chạy AT-01, AT-04, AT-08 và AT-12 trên máy Windows. AT-04 cần phần cứng. AT-01, AT-08 và AT-12 chạy được với backend ảo.
 
 ## Ghi chú
