@@ -273,6 +273,10 @@ class FixedModel(_TreeModel):
         self._match = id_matcher(text, errors_only, self._db)
         self.rebuild()
 
+    @property
+    def database(self) -> SignalDatabase | None:
+        return self._db
+
     def set_database(self, db: SignalDatabase | None) -> None:
         """The database of the LIN network the Fixed mode shows (one network until phase 4)."""
         self._db = db

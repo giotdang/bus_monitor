@@ -22,7 +22,7 @@ from bm_core.db.base import (
 )
 from bm_core.db.dbc import DbcDatabase
 from bm_core.db.ldf_db import LdfDatabase
-from bm_core.network import BusKind, NetworkDef
+from bm_core.network import DATABASE_EXTENSIONS, BusKind, NetworkDef
 
 
 class MergedDatabase:
@@ -34,6 +34,7 @@ class MergedDatabase:
     ) -> None:
         self.kind = kind
         self.parts: tuple[SignalDatabase, ...] = tuple(parts)
+        self.load_issues: tuple[DatabaseIssue, ...] = tuple(load_issues)  # files that failed
         self.source = ", ".join(PurePath(p.source).name for p in self.parts)
         self._owner: dict[FrameKey, SignalDatabase] = {}
         warnings: list[DatabaseIssue] = []
@@ -88,7 +89,15 @@ def load_network_database(
     """Every database file of ``net``; a file that fails is reported, the others are used."""
     parts: list[SignalDatabase] = []
     issues: list[DatabaseIssue] = []
+    wanted = DATABASE_EXTENSIONS[net.kind]
     for path in net.databases:
+        if PurePath(path).suffix.lower() != wanted:  # DB-01: an LDF never decodes CAN
+            issues.append(
+                DatabaseIssue(
+                    path, IssueLevel.ERROR, f"a {net.kind.value} network needs {wanted} files"
+                )
+            )
+            continue
         if preloaded is not None and path in preloaded:
             parts.append(preloaded[path])
             continue

@@ -307,18 +307,33 @@ class Measurement:
     def reload_databases(self, network_id: int) -> list[DatabaseIssue]:
         """Read the network's database files again, in the configured order (DB-04).
 
-        Works in every state and never stops the bus. If every file fails while the
-        current database has some, the current one is kept.
+        Works in every state and never stops the bus. A file that fails now but loaded
+        before keeps its previous version, so a typo does not empty a running trace.
         """
         net = self.config.network(network_id)
         runtime = self.networks.get(network_id)
         if net is None or runtime is None:
             return []
-        fresh = load_network_database(net)
-        failed_all = bool(net.databases) and not fresh.parts
-        if not (failed_all and runtime.database.parts):
+        with self._lock:  # one reload at a time, so the last file list wins
+            fresh = load_network_database(net)
+            old_parts = {p.source: p for p in runtime.database.parts}
+            new_parts = {p.source: p for p in fresh.parts}
+            kept = {i.source for i in fresh.load_issues if i.source in old_parts}
+            if kept:  # a file that broke since the last load: keep using its last good copy
+                parts = [
+                    new_parts[path] if path in new_parts else old_parts[path]
+                    for path in net.databases
+                    if path in new_parts or path in kept
+                ]
+                notes = [
+                    dataclasses.replace(i, message=f"{i.message} (previous version kept)")
+                    if i.source in kept
+                    else i
+                    for i in fresh.load_issues
+                ]
+                fresh = MergedDatabase(net.kind, parts, notes)
             runtime.set_database(fresh)
-        return list(fresh.issues)
+            return list(fresh.issues)
 
     def set_network_databases(
         self, network_id: int, databases: tuple[str, ...]

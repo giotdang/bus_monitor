@@ -113,3 +113,18 @@ def test_load_2000_signals_under_2s(tmp_path: Path) -> None:
     db = DbcDatabase.load(str(path))
     assert time.perf_counter() - start < 2.0
     assert sum(len(f.signals) for f in db.frames()) == 2000
+
+
+def test_nan_float_signal_keeps_the_other_signals() -> None:
+    import struct
+
+    db = DbcDatabase.from_string(
+        'VERSION ""\n\nBU_: ECU\n\nBO_ 16 F: 8 ECU\n'
+        ' SG_ Val : 0|32@1- (1,0) [0|0] "" X\n'
+        ' SG_ Cnt : 32|8@1+ (1,0) [0|255] "" X\n\n'
+        "SIG_VALTYPE_ 16 Val : 1;\n"
+    )
+    data = struct.pack("<f", float("nan")) + bytes([7, 0, 0, 0])
+    names = {s.name: s for s in db.decode(FrameKey(0x10), data)}
+    assert names["Cnt"].raw == 7
+    assert "Val" in names

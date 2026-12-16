@@ -5,6 +5,7 @@ This is the only module of ``bm_core`` that imports cantools (import-linter).
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -102,7 +103,8 @@ def _decode(msg: Message, data: bytes) -> list[DecodedSignal]:
     for signal in msg.signals:
         if signal.name not in physical:
             continue
-        raw_value = int(_number(raw[signal.name]))
+        raw_number = _number(raw[signal.name])
+        raw_value = int(raw_number) if math.isfinite(raw_number) else 0
         logical = None
         if signal.choices and raw_value in signal.choices:
             logical = str(signal.choices[raw_value])

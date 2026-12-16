@@ -166,6 +166,9 @@ class TraceDock(QWidget):
         """Connected to ``MainWindow.events_drained``."""
         if self._measurement is None:
             return
+        db = _fixed_database(self._measurement)
+        if db is not self._fixed.database:  # the files were reloaded
+            self._fixed.set_database(db)
         added = self._scroll.refresh()
         touched = self._fixed_table.update(e for e in events if isinstance(e, LinEvent))
         self._fixed.refresh(touched)

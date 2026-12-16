@@ -93,3 +93,11 @@ def test_frames_lists_each_key_once(tmp_path: Path) -> None:
     b = dbc(tmp_path, "b.dbc", msg(0x1A0, "Second") + msg(0x1A1, "Other"))
     merged = MergedDatabase(BusKind.CAN, load_network_database(can_net(a, b)).parts)
     assert sorted(f.name for f in merged.frames()) == ["First", "Other"]
+
+
+def test_wrong_file_type_is_an_error_issue(tmp_path: Path) -> None:
+    good = dbc(tmp_path, "a.dbc", msg(0x10, "One"))
+    merged = load_network_database(can_net(str(SAMPLES / "demo_lin22.ldf"), good))
+    assert [i.level for i in merged.issues] == [IssueLevel.ERROR]
+    assert "demo_lin22.ldf" in str(merged.issues[0])
+    assert len(merged.parts) == 1

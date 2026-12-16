@@ -26,7 +26,11 @@ class SignalValue:
 class SignalMonitor:
     def __init__(self, db: SignalDatabase | None = None) -> None:
         self._db = db
-        self._values: dict[str, SignalValue] = {}
+        self._values: dict[tuple[str, str], SignalValue] = {}  # (frame, signal)
+
+    @property
+    def database(self) -> SignalDatabase | None:
+        return self._db
 
     def set_database(self, db: SignalDatabase | None) -> None:
         self._db = db
@@ -56,9 +60,9 @@ class SignalMonitor:
                     if isinstance(signal.raw, bytes)
                     else f"0x{signal.raw:02X}"
                 )
-                old = self._values.get(signal.name)
+                old = self._values.get((info.name, signal.name))
                 changed = old is None or old.raw != raw
-                self._values[signal.name] = SignalValue(
+                self._values[(info.name, signal.name)] = SignalValue(
                     signal.name,
                     info.name,
                     signal.display,

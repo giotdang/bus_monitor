@@ -519,6 +519,20 @@ def test_reload_failure_keeps_old_database(demo_model: LdfModel, tmp_path: Path)
     Path(copy).unlink()
     issues = m.reload_databases(1)
     assert [i.level for i in issues] == [IssueLevel.ERROR]
-    assert m.databases()[1] is old
+    assert m.databases()[1].parts == old.parts  # type: ignore[attr-defined]
     assert m.runtime(1).state is NetworkState.RUNNING
+    m.disconnect()
+
+
+def test_reload_keeps_the_old_copy_of_a_file_that_now_fails(
+    demo_model: LdfModel, tmp_path: Path
+) -> None:
+    copy = renamed_ldf(tmp_path / "copy.ldf")
+    m, _ = measurement(demo_model, lin_net(1, databases=(str(SAMPLE), copy)))
+    m.connect()
+    Path(copy).write_text("broken now", encoding="utf-8")
+    issues = m.reload_databases(1)
+    assert [i.level for i in issues if i.level is IssueLevel.ERROR] == [IssueLevel.ERROR]
+    sources = [p.source for p in m.runtime(1).database.parts]
+    assert sources == [str(SAMPLE), copy]  # the old copy of the broken file stays in use
     m.disconnect()
