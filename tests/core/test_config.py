@@ -19,6 +19,11 @@ from bm_core.project import ProjectConfig, ResponseConfig, save_project
 from bm_core.types import ChecksumModel, LinVersion, Role
 
 
+def outside_db(base: Path) -> str:
+    """An absolute path outside the config folder (with a drive letter on Windows)."""
+    return str(Path(base.anchor) / "elsewhere" / "ext.dbc")
+
+
 def full_config(base: Path) -> MeasurementConfig:
     can = NetworkDef(
         id=1,
@@ -26,7 +31,7 @@ def full_config(base: Path) -> MeasurementConfig:
         kind=BusKind.CAN,
         channel=ChannelRef("vector", "57:0:0"),
         params=CanParams(bitrate=500_000, fd=True, data_bitrate=2_000_000, sample_point=0.8),
-        databases=(str(base / "db" / "body.dbc"), "/elsewhere/ext.dbc"),
+        databases=(str(base / "db" / "body.dbc"), outside_db(base)),
     )
     lin = NetworkDef(
         id=2,
@@ -78,7 +83,7 @@ def test_database_paths_relative_to_config(tmp_path: Path) -> None:
     path = tmp_path / "bench.bmcfg"
     save_config(path, full_config(tmp_path))
     stored = json.loads(path.read_text(encoding="utf-8"))
-    assert stored["networks"][0]["databases"] == ["db/body.dbc", "/elsewhere/ext.dbc"]
+    assert stored["networks"][0]["databases"] == ["db/body.dbc", outside_db(tmp_path)]
     assert stored["schema_version"] == 2
 
 
