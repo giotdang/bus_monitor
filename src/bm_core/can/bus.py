@@ -65,6 +65,13 @@ class CanTx:
                 raise ValueError("brs (bit rate switch) needs a CAN FD frame")
 
 
+class SendRejected(BusError):
+    """The channel's settings forbid this frame (listen-only, FD on a classic channel).
+
+    The bus itself is fine: a cyclic row that hits this is switched off, the network runs on.
+    """
+
+
 class CanBus(Bus[CanConfig, CanEvent]):
     kind = BusKind.CAN
 
@@ -79,9 +86,9 @@ class CanBus(Bus[CanConfig, CanEvent]):
             self._require(BusState.RUNNING)
             config = self.config
             if config.listen_only:
-                raise BusError(f"{config.channel}: listen-only, sending is off")
+                raise SendRejected(f"{config.channel}: listen-only, sending is off")
             if tx.fd and not config.fd:
-                raise BusError(f"{config.channel}: CAN FD frame on a channel without CAN FD")
+                raise SendRejected(f"{config.channel}: CAN FD frame on a channel without CAN FD")
         self._do_send(tx)
 
     @abstractmethod

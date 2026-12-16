@@ -34,7 +34,8 @@ from typing import Any
 
 from bm_app.dispatcher import EventDispatcher
 from bm_app.registry import NetworkSetupError, create_bus_for_network
-from bm_core.bus import Bus, BusState, LinBus
+from bm_core.bus import Bus, BusError, BusState, LinBus
+from bm_core.can import CanBus, CanConfig, CanTx, CyclicSender, SendRejected
 from bm_core.clock import Clock, MonotonicClock
 from bm_core.config import MeasurementConfig
 from bm_core.db import (
@@ -46,7 +47,7 @@ from bm_core.db import (
     load_network_database,
 )
 from bm_core.ldf.model import LdfModel
-from bm_core.network import BusKind, LinParams, NetworkDef, validate_networks
+from bm_core.network import BusKind, CanParams, LinParams, NetworkDef, validate_networks
 from bm_core.responder import SlaveResponder
 from bm_core.scheduler import Scheduler
 from bm_core.stats import Stats
@@ -87,18 +88,25 @@ class NetworkRuntime:
         self.offset_us = 0
         self._state = NetworkState.DISCONNECTED
         self._lock = threading.RLock()
-        self.config: LinConfig | None = None
+        self.config: LinConfig | CanConfig | None = None
         self.scheduler: Scheduler | None = None
         self.responder: SlaveResponder | None = None
+        self.cyclic: CyclicSender | None = None
         baudrate = 19200
+        channel = definition.channel.channel_id if definition.channel else definition.name
         if isinstance(definition.params, LinParams) and isinstance(bus, LinBus):
             params = definition.params
             baudrate = params.baudrate
-            channel = definition.channel.channel_id if definition.channel else definition.name
-            self.config = LinConfig(channel, params.role, params.baudrate, params.version)
-            self.responder = SlaveResponder(bus, ldf, self.config)
+            lin_config = LinConfig(channel, params.role, params.baudrate, params.version)
+            self.config = lin_config
+            self.responder = SlaveResponder(bus, ldf, lin_config)
             self.scheduler = Scheduler(
                 bus, scheduler_clock or MonotonicClock(), on_error=self._on_failure
+            )
+        elif isinstance(definition.params, CanParams) and isinstance(bus, CanBus):
+            self.config = CanConfig.from_params(channel, definition.params)
+            self.cyclic = CyclicSender(
+                bus.send, scheduler_clock or MonotonicClock(), on_error=self._on_cyclic_error
             )
         self.stats = Stats(baudrate)
         self.dispatcher = EventDispatcher(bus, on_error=self._on_failure, network=definition.id)
@@ -119,6 +127,10 @@ class NetworkRuntime:
         return self.definition.kind
 
     @property
+    def lin_config(self) -> LinConfig | None:
+        return self.config if isinstance(self.config, LinConfig) else None
+
+    @property
     def database(self) -> MergedDatabase:
         return self._database
 
@@ -137,6 +149,14 @@ class NetworkRuntime:
         self._state = NetworkState.ERROR
         if exc is not self.dispatcher.error:  # the dispatcher queued its own error event
             self.dispatcher.post(self.dispatcher.error_event(self._now_us()))
+
+    def _on_cyclic_error(self, handle: int, exc: Exception) -> None:
+        """The sender already switched the row off; a broken bus also fails the network."""
+        if isinstance(exc, SendRejected):
+            return
+        if isinstance(exc, BusError) and self.bus.state is not BusState.RUNNING:
+            return  # Stop raced with a send: not a failure
+        self._on_failure(exc)
 
     def _now_us(self) -> int:
         try:
@@ -159,9 +179,19 @@ class NetworkRuntime:
             return self.config
         raise NetworkSetupError(f"{self.name}: no bus configuration for {self.kind.value}")
 
-    def start(self, offset_us: int = 0, *, clear: bool = True) -> None:
+    def start(
+        self,
+        offset_us: int = 0,
+        *,
+        clear: bool = True,
+        t0_ns: int | None = None,
+        clock_ns: Callable[[], int] | None = None,
+    ) -> None:
         """Activate the channel and capture; event times get ``offset_us`` added.
 
+        With ``t0_ns`` and ``clock_ns`` (the measurement's start and clock) the offset is
+        instead read from the clock right before the bus starts, after the slow steps
+        (open, restoring responses), so it matches the bus's own time zero.
         ``clear`` resets the statistics first.
         """
         with self._lock:
@@ -177,11 +207,15 @@ class NetworkRuntime:
                     self.bus.open(self._open_config())
                 if self.responder is not None:
                     self.responder.apply_all()
+                if t0_ns is not None and clock_ns is not None:
+                    self.offset_us = (clock_ns() - t0_ns) // 1000
                 self.bus.start()
                 # RUNNING before the threads start: a reader failing at once sets ERROR
                 # and must not be overwritten here.
                 self._state = NetworkState.RUNNING
                 self.dispatcher.start()
+                if self.cyclic is not None:
+                    self.cyclic.start()
             except Exception as exc:
                 self._cleanup()
                 self.last_error = exc
@@ -223,15 +257,25 @@ class NetworkRuntime:
                 finally:
                     self._state = NetworkState.DISCONNECTED
 
+    def send(self, tx: CanTx) -> None:
+        """Send one CAN frame now (CAN networks only); errors go to the caller."""
+        if not isinstance(self.bus, CanBus):
+            raise BusError(f"{self.name}: only CAN networks send CAN frames")
+        self.bus.send(tx)
+
     def _cleanup(self) -> None:
         try:
             if self.scheduler is not None:
                 self.scheduler.stop()
         finally:
             try:
-                self.bus.stop()
+                if self.cyclic is not None:
+                    self.cyclic.stop_all()  # MEA-03: Stop switches every cyclic row off
             finally:
-                self.dispatcher.stop()  # reads what the bus still holds
+                try:
+                    self.bus.stop()
+                finally:
+                    self.dispatcher.stop()  # reads what the bus still holds
 
     def drain(self, max_events: int = 20_000) -> list[BusEvent]:
         """New events with the start offset applied; also feeds ``stats``."""
@@ -432,7 +476,7 @@ class Measurement:
             first_error: Exception | None = None
             for runtime in self.networks.values():
                 try:
-                    runtime.start((self._clock_ns() - t0) // 1000, clear=clear)
+                    runtime.start(clear=clear, t0_ns=t0, clock_ns=self._clock_ns)
                 except Exception as exc:
                     failed[runtime.id] = str(exc) or type(exc).__name__
                     first_error = first_error or exc

@@ -240,5 +240,5 @@ def _scheduler(runtime: NetworkRuntime) -> Scheduler:
 
 
 def _role(runtime: NetworkRuntime) -> Role:
-    assert runtime.config is not None
-    return runtime.config.role
+    assert runtime.lin_config is not None  # set_runtime only keeps LIN runtimes
+    return runtime.lin_config.role

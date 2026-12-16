@@ -190,3 +190,16 @@ def test_one_network_failing_keeps_timer_running(qapp: QApplication) -> None:
     assert measurement.runtime(2).state is NetworkState.RUNNING
     window.stop_measurement()
     window.close()
+
+
+def test_connect_dialog_lists_only_lin_channels(qapp: QApplication) -> None:
+    vcan = ChannelInfo(
+        "simulated", "vcan-0", "Virtual CAN 1", roles=(), bus_kinds=frozenset({BusKind.CAN})
+    )
+    dialog = ConnectDialog(scan_on_open=False)
+    dialog.show_scan_result(ScanResult([vcan, SIM]))
+    assert dialog._table.rowCount() == 1
+    selected = dialog.selected_channel()
+    assert selected is not None
+    assert selected.channel_id == "virtual-0"
+    assert "1 channel(s) found" in dialog._scan_label.text()

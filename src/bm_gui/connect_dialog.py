@@ -27,6 +27,7 @@ from bm_app.connection import ConnectionRequest
 from bm_app.registry import ScanResult, scan_channels
 from bm_app.settings import MAX_BAUDRATE, MIN_BAUDRATE, ConnectSettings
 from bm_core.bus import ChannelInfo
+from bm_core.network import BusKind
 from bm_core.types import LinVersion, Role
 
 _COLUMNS = ("Backend", "Device / channel", "Roles", "State")
@@ -122,7 +123,8 @@ class ConnectDialog(QDialog):
         self.show_scan_result(scan_channels())
 
     def show_scan_result(self, result: ScanResult) -> None:
-        self._channels = list(result.channels)
+        # one LIN network until the Network setup dialog (phase 4): CAN channels are not offered
+        self._channels = [c for c in result.channels if BusKind.LIN in c.bus_kinds]
         self._table.setRowCount(len(self._channels))
         for row, channel in enumerate(self._channels):
             roles = " / ".join(_ROLE_NAMES[r] for r in channel.roles)

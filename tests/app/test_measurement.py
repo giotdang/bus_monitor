@@ -8,6 +8,7 @@ Stop/Disconnect rules for every network.
 
 import re
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -21,11 +22,12 @@ from bm_app.measurement import (
 )
 from bm_app.registry import NetworkSetupError, create_bus
 from bm_core.bus import Bus, BusError, BusState, LinBus
+from bm_core.can import CanTx
 from bm_core.config import MeasurementConfig
 from bm_core.db import FrameKey, IssueLevel, LdfDatabase
 from bm_core.ldf import LdfModel
-from bm_core.network import BusKind, ChannelRef, LinParams, NetworkDef
-from bm_core.types import BusEvent, Direction, EventKind, LinConfig, LinEvent, Role
+from bm_core.network import BusKind, CanParams, ChannelRef, LinParams, NetworkDef
+from bm_core.types import BusEvent, CanEvent, Direction, EventKind, LinConfig, LinEvent, Role
 from bm_hw.simulated import SimulatedBus
 
 from .conftest import SAMPLE
@@ -535,4 +537,148 @@ def test_reload_keeps_the_old_copy_of_a_file_that_now_fails(
     assert [i.level for i in issues if i.level is IssueLevel.ERROR] == [IssueLevel.ERROR]
     sources = [p.source for p in m.runtime(1).database.parts]
     assert sources == [str(SAMPLE), copy]  # the old copy of the broken file stays in use
+    m.disconnect()
+
+
+# ====================================================================== CAN (phase 3)
+
+
+def can_net(nid: int, channel: str, **params: object) -> NetworkDef:
+    return NetworkDef(
+        nid, f"CAN{nid}", BusKind.CAN, ChannelRef("simulated", channel), CanParams(**params)
+    )
+
+
+def _unique_vcan() -> str:
+    return f"vcan-test-{uuid.uuid4().hex}"
+
+
+def test_can_and_lin_networks_run_together() -> None:
+    m = Measurement(MeasurementConfig(networks=(lin_net(1), can_net(2, _unique_vcan()))))
+    report = m.connect()
+    assert report.failed == {}
+    m.start()
+    lin = m.runtime(1).bus
+    assert isinstance(lin, LinBus)
+    lin.send_header(0x20)
+    m.runtime(2).send(CanTx(0x1A0, bytes(8)))
+    got: list[BusEvent] = []
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and not (
+        any(isinstance(e, CanEvent) for e in got) and any(isinstance(e, LinEvent) for e in got)
+    ):
+        got.extend(m.drain())
+        time.sleep(0.005)
+    m.disconnect()
+    can = [e for e in got if isinstance(e, CanEvent)]
+    assert can
+    assert can[0].network == 2
+    assert can[0].direction is Direction.TX
+    assert can[0].can_id == 0x1A0
+    assert any(isinstance(e, LinEvent) and e.network == 1 for e in got)
+    times = [e.t_us for e in got]
+    assert times == sorted(times)
+
+
+def test_stop_halts_cyclic_frames_and_keeps_port() -> None:
+    m = Measurement(MeasurementConfig(networks=(can_net(1, _unique_vcan()),)))
+    m.connect()
+    m.start()
+    runtime = m.runtime(1)
+    assert runtime.cyclic is not None
+    handle = runtime.cyclic.add(CanTx(0x123, b"\x01"), 5)
+    assert len(collect(m, 3)) >= 3
+    m.stop()
+    m.drain()
+    time.sleep(0.05)
+    assert m.drain() == []
+    assert runtime.bus.state is BusState.OPEN
+    m.start()
+    time.sleep(0.05)
+    assert [e for e in m.drain() if isinstance(e, CanEvent)] == []
+    runtime.cyclic.set_enabled(handle, True)
+    assert collect(m, 1)
+    m.disconnect()
+
+
+def test_listen_only_network_cannot_send() -> None:
+    m = Measurement(MeasurementConfig(networks=(can_net(1, _unique_vcan(), listen_only=True),)))
+    m.connect()
+    m.start()
+    with pytest.raises(BusError, match="listen-only"):
+        m.runtime(1).send(CanTx(0x100))
+    m.disconnect()
+
+
+def test_cyclic_row_rejected_by_bus_rules_is_switched_off_only() -> None:
+    m = Measurement(MeasurementConfig(networks=(can_net(1, _unique_vcan()),)))
+    m.connect()
+    m.start()
+    runtime = m.runtime(1)
+    assert runtime.cyclic is not None
+    handle = runtime.cyclic.add(CanTx(0x100, bytes(12), fd=True), 5)  # FD on a classic channel
+    wait_until(lambda: not runtime.cyclic.enabled(handle))  # type: ignore[union-attr]
+    assert runtime.state is NetworkState.RUNNING
+    m.disconnect()
+
+
+def test_cyclic_send_failing_in_the_driver_marks_the_network_failed() -> None:
+    m = Measurement(MeasurementConfig(networks=(can_net(1, _unique_vcan()),)))
+    m.connect()
+    m.start()
+    runtime = m.runtime(1)
+
+    def broken(tx: CanTx) -> None:
+        raise OSError("device unplugged")
+
+    runtime.bus._do_send = broken  # type: ignore[attr-defined]
+    assert runtime.cyclic is not None
+    runtime.cyclic.add(CanTx(0x100, b"\x01"), 5)
+    wait_until(lambda: runtime.state is NetworkState.ERROR)
+    assert "unplugged" in str(runtime.last_error)
+    m.disconnect()
+
+
+def test_offset_taken_at_bus_start(demo_model: LdfModel) -> None:
+    now = [0]
+
+    def clock_ns() -> int:
+        now[0] += 5_000_000  # each call: +5 ms
+        return now[0]
+
+    started_at: dict[int, int] = {}
+    factory = Factory(demo_model)
+
+    def recording(net: NetworkDef, ldf: LdfModel | None) -> Bus:  # type: ignore[type-arg]
+        bus = factory(net, ldf)
+        real_start = bus._do_start  # type: ignore[attr-defined]
+
+        def start() -> None:
+            started_at[net.id] = now[0]
+            real_start()
+
+        bus._do_start = start  # type: ignore[attr-defined]
+        return bus
+
+    m = Measurement(
+        MeasurementConfig(networks=(lin_net(1), lin_net(2))),
+        bus_factory=recording,
+        clock_ns=clock_ns,
+    )
+    m.connect()
+    for nid in (1, 2):  # restoring the responder takes time before the bus starts
+        responder = m.runtime(nid).responder
+        assert responder is not None
+        real_apply = responder.apply_all
+
+        def slow_apply(real: Callable[[], None] = real_apply) -> None:
+            now[0] += 7_000_000
+            real()
+
+        responder.apply_all = slow_apply  # type: ignore[method-assign]
+    t0 = now[0] + 5_000_000  # the first clock read inside start()
+    m.start()
+    for nid in (1, 2):
+        assert m.runtime(nid).offset_us == (started_at[nid] - t0) // 1000
+    assert m.runtime(1).offset_us < m.runtime(2).offset_us
     m.disconnect()
