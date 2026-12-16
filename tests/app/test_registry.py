@@ -58,3 +58,28 @@ def test_simulated_channel_is_lin() -> None:
     assert channel.bus_kinds == frozenset({BusKind.LIN})
     assert channel.ref == ChannelRef("simulated", channel.channel_id)
     assert channel.device_key
+
+
+def test_simulated_scan_lists_two_can_two_lin() -> None:
+    channels = [c for c in scan_channels().channels if c.backend == "simulated"]
+    by_id = {c.channel_id: c for c in channels}
+    assert sorted(by_id) == ["vcan-0", "vcan-1", "virtual-0", "virtual-1"]
+    for lin in ("virtual-0", "virtual-1"):
+        assert by_id[lin].bus_kinds == frozenset({BusKind.LIN})
+        assert not by_id[lin].fd_capable
+    for can in ("vcan-0", "vcan-1"):
+        assert by_id[can].bus_kinds == frozenset({BusKind.CAN})
+        assert by_id[can].fd_capable
+        assert by_id[can].roles == ()
+    assert {c.device_key for c in channels} == {"Virtual"}
+
+
+def test_can_network_gets_a_virtual_can_bus() -> None:
+    from bm_app.registry import create_bus_for_network
+    from bm_core.network import CanParams, NetworkDef
+    from bm_hw.virtual_can import VirtualCanBus
+
+    net = NetworkDef(2, "CAN1", BusKind.CAN, ChannelRef("simulated", "vcan-0"), CanParams())
+    bus = create_bus_for_network(net)
+    assert isinstance(bus, VirtualCanBus)
+    assert bus.channel_id == "vcan-0"

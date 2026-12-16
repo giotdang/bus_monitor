@@ -1,12 +1,15 @@
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
 from bm_core.bus import LinBus
+from bm_core.can import CanBus
 from bm_core.clock import FakeClock
 from bm_core.ldf import LdfModel, load_ldf
 from bm_hw.simulated import SimulatedBus
+from bm_hw.virtual_can import VirtualCanBus
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 
@@ -35,6 +38,29 @@ def bus_factory(request: pytest.FixtureRequest, demo_model: LdfModel) -> Iterato
         bus: LinBus
         if request.param == "simulated":
             bus = SimulatedBus(demo_model, clock=FakeClock())
+        else:  # pragma: no cover
+            raise AssertionError(request.param)
+        created.append(bus)
+        return bus
+
+    yield make
+    for bus in created:
+        bus.close()
+
+
+CanBusFactory = Callable[[], CanBus]
+
+
+@pytest.fixture(params=["virtual"])
+def can_bus_factory(request: pytest.FixtureRequest) -> Iterator[CanBusFactory]:
+    """Backends that must pass the CanBus contract. The Vector backend joins in task 3.5."""
+    created: list[CanBus] = []
+
+    def make() -> CanBus:
+        bus: CanBus
+        if request.param == "virtual":
+            # a channel of its own per bus, so tests never hear each other
+            bus = VirtualCanBus(f"contract-{uuid.uuid4().hex}")
         else:  # pragma: no cover
             raise AssertionError(request.param)
         created.append(bus)
