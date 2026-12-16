@@ -6,13 +6,14 @@ import time
 
 import can
 import pytest
+from can.interfaces.vector import VectorBus, VectorOperationError
 
 from bm_core.bus import BusError, BusState
 from bm_core.can import CanConfig, CanTx, SendRejected
 from bm_core.types import CanEventKind, Direction
-from bm_hw.vector.vector_can import VectorCanBus
+from bm_hw.vector.vector_can import PortInUse, VectorCanBus, _VectorPort
 
-from .fake_can_port import CHANNELS, Opener
+from .fake_can_port import CHANNELS, FakePort, Opener
 
 CONFIG = CanConfig("1:0:0", fd=True, data_bitrate=2_000_000)
 
@@ -43,7 +44,7 @@ def test_open_leaves_channel_inactive_until_start() -> None:
     port = opener.ports[0]
     assert port.calls == ["deactivate"]
     bus.start()
-    assert port.calls[:2] == ["deactivate", "activate"]
+    assert [c for c in port.calls if c != "resync_clock"][:2] == ["deactivate", "activate"]
     bus.stop()
     assert port.calls[-1] == "deactivate"
     assert "shutdown" not in port.calls
@@ -154,3 +155,83 @@ def test_full_transmit_queue_rejects_the_frame_only() -> None:
         bus.send(CanTx(0x100))
     assert not isinstance(info.value, SendRejected)
     bus.close()
+
+
+# ------------------------------------------------------------------ final review fixes
+
+
+def test_start_resyncs_the_port_clock_before_activating() -> None:
+    bus, opener = make_bus()
+    bus.open(CONFIG)
+    port = opener.ports[0]
+    real_activate = port.activate
+    stamps: list[float] = []
+
+    def slow_activate() -> None:
+        stamps.append(time.time())
+        time.sleep(0.05)  # activating takes a while on real hardware
+        real_activate()
+
+    port.activate = slow_activate  # type: ignore[method-assign]
+    bus.start()
+    assert port.calls[1:3] == ["resync_clock", "activate"]
+    # a frame stamped when activate began is at time ~0, not negative / clamped
+    port.inbox = [can.Message(timestamp=stamps[0], arbitration_id=0x1)]
+    (event,) = bus.read_events(0)
+    assert 0 <= event.t_us < 10_000
+    assert bus.now_us() >= 50_000
+    bus.close()
+
+
+class FakeXlDriver:
+    """Stands in for python-can's xldriver module for _VectorPort cleanup tests."""
+
+    def __init__(self, fail: set[str]) -> None:
+        self.fail = fail
+        self.calls: list[str] = []
+
+    def __getattr__(self, name: str) -> object:
+        def call(*args: object) -> None:
+            self.calls.append(name)
+            if name in self.fail:
+                raise VectorOperationError(1, name, "injected")
+
+        return call
+
+
+def test_port_shutdown_closes_port_and_driver_even_if_deactivate_fails() -> None:
+    port = _VectorPort.__new__(_VectorPort)
+    driver = FakeXlDriver({"xlDeactivateChannel"})
+    port.xldriver = driver  # type: ignore[assignment]
+    port.port_handle = 7  # type: ignore[assignment]
+    port.mask = 1
+    port.shutdown()
+    assert driver.calls == ["xlDeactivateChannel", "xlClosePort", "xlCloseDriver"]
+
+
+def test_port_without_init_access_that_fails_to_configure_reports_in_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver = FakeXlDriver(set())
+
+    def failing_init(self: VectorBus, **kw: object) -> None:
+        self.xldriver = driver  # type: ignore[assignment]
+        self.port_handle = 7  # type: ignore[assignment]
+        self.mask = 1
+        self.permission_mask = 0  # CANoe holds the init access
+        raise can.CanInitializationError("bitrate differs from the running bus")
+
+    monkeypatch.setattr(VectorBus, "__init__", failing_init)
+    with pytest.raises(PortInUse):
+        _VectorPort(0, CanConfig("x"))
+    assert "xlClosePort" in driver.calls
+    assert "xlCloseDriver" in driver.calls
+
+
+def test_port_in_use_while_opening_gives_the_in_use_message() -> None:
+    def opener(index: int, config: CanConfig) -> FakePort:
+        raise PortInUse("no init access")
+
+    bus = VectorCanBus(CHANNELS[0].channel_id, open_port=opener, channels=lambda: CHANNELS)
+    with pytest.raises(BusError, match="in use by another application"):
+        bus.open(CONFIG)

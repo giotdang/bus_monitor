@@ -247,13 +247,18 @@ class VectorXlBus(LinBus):
             self.api.flush_receive_queue(self._port)
             # No clock reset: it would move the clock under the device's other ports
             # (CAN on the same VN1611). Read it just before activating so no event of
-            # this run can be earlier than time zero.
-            self._t_dev0 = self.api.get_sync_time(self._port)
-            self.api.activate_channel(self._port, self._mask, reset_clock=False)
+            # this run can be earlier than time zero. Drivers without xlGetSyncTime
+            # fall back to resetting the clock, as before phase 3.
+            try:
+                self._t_dev0 = self.api.get_sync_time(self._port)
+                reset = False
+            except XlError:
+                self._t_dev0, reset = 0, True
+            self._start_ns = time.perf_counter_ns()  # same moment as _t_dev0
+            self.api.activate_channel(self._port, self._mask, reset_clock=reset)
             self._activated = True
         except XlError as exc:
             raise self._wrap(exc, "cannot activate the channel") from exc
-        self._start_ns = time.perf_counter_ns()
 
     def _do_stop(self) -> None:
         try:

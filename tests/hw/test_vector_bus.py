@@ -460,3 +460,17 @@ def test_registry_creates_vector_can_bus() -> None:
     bus = create_bus_for_network(net)  # nothing is opened here
     assert isinstance(bus, VectorCanBus)
     assert bus.channel_id == "57:0:0"
+
+
+def test_lin_start_falls_back_to_clock_reset_without_sync_time() -> None:
+    api = FakeXlApi()
+    api.fail_on["get_sync_time"] = 0x0F  # some drivers do not offer xlGetSyncTime
+    api.device_time_ns = 5_000_000_000
+    bus = make(api)
+    bus.open(MASTER)
+    bus.start()
+    assert api.calls_named("activate_channel") == [("activate_channel", True)]
+    api.push_event(xl.XlEvent(xl.LIN_WAKEUP, 2_000_000, 0, flag=1))
+    (event,) = drain(bus, 1)
+    assert event.t_us == 2000
+    bus.close()

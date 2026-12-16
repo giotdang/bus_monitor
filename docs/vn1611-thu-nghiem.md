@@ -136,4 +136,6 @@ Prototype các hàm `xlLin*` (SetChannelParams, SetDLC, SetChecksum, SetSlave, S
 | Timestamp LIN | Nano giây theo đồng hồ thiết bị; app trừ đi `xlGetSyncTime` đọc ngay trước khi kích hoạt (không reset đồng hồ) |
 | CAN: chip state | Hỏi `xlCanRequestChipState` mỗi 500 ms; chỉ ghi vào Trace khi trạng thái đổi |
 | CAN: kênh bị app khác giữ | python-can không báo lỗi; app tự kiểm tra quyền init (`permission_mask`) |
+| CAN: CANoe giữ kênh với bitrate khác | python-can báo lỗi cấu hình khi mở; app đóng cổng và vẫn báo "in use" |
+| CAN: đồng hồ | Mỗi lần Start đồng bộ lại `xlGetSyncTime` với giờ PC (dự phòng `xlGetChannelTime`) |
 | Go-to-sleep của Master | Chưa cài (báo lỗi rõ ràng), cần thử trên thiết bị |

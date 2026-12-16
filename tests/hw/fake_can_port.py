@@ -46,6 +46,9 @@ class FakePort:
             raise self.send_error
         self.sent.append(msg)
 
+    def resync_clock(self) -> None:
+        self.calls.append("resync_clock")
+
     def activate(self) -> None:
         self.calls.append("activate")
 

@@ -26,7 +26,7 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 import can
-from can.interfaces.vector import VectorBus, xldefine
+from can.interfaces.vector import VectorBus, xlclass, xldefine
 
 from bm_core.bus import BusError, BusState
 from bm_core.can import CanBus, CanConfig, CanTx, SendRejected
@@ -42,6 +42,10 @@ _FD_CLOCK_HZ = 80_000_000
 _DEFAULT_SAMPLE_POINT = 0.8
 
 
+class PortInUse(can.CanInitializationError):
+    """The port opened without init access (another application holds the channel)."""
+
+
 class CanPort(Protocol):
     """What VectorCanBus needs from an opened python-can Vector port."""
 
@@ -50,6 +54,10 @@ class CanPort(Protocol):
 
     def recv(self, timeout_s: float) -> can.Message | None: ...
     def send(self, msg: can.Message) -> None: ...
+    def resync_clock(self) -> None:
+        """Re-correlate message timestamps with ``time.time()`` (device clock drifts)."""
+        ...
+
     def activate(self) -> None: ...
     def deactivate(self) -> None: ...
     def shutdown(self) -> None: ...
@@ -117,16 +125,19 @@ class VectorCanBus(CanBus):
     def _do_open(self, config: CanConfig) -> None:
         channel = self._pick_channel()
         self._name = channel.name
+        in_use = BusError(
+            f"Vector: {channel.name} is in use by another application (close CANoe "
+            "or other tools that use this CAN channel, then connect again)"
+        )
         try:
             port = self._open_port(channel.index, config)
+        except PortInUse as exc:
+            raise in_use from exc
         except can.CanError as exc:
             raise BusError(f"Vector: cannot open {channel.name}: {exc}") from exc
         try:
             if not port.has_init_access:
-                raise BusError(
-                    f"Vector: {channel.name} is in use by another application (close CANoe "
-                    "or other tools that use this CAN channel, then connect again)"
-                )
+                raise in_use
             port.deactivate()  # python-can activates on open; Connect keeps it inactive
         except BaseException as exc:
             with contextlib.suppress(Exception):
@@ -141,10 +152,13 @@ class VectorCanBus(CanBus):
         port = self._require_port()
         try:
             port.take_state_events()  # forget what happened before this start
+            # time zero before activating: the measurement's offset is read before
+            # bus.start, and a frame arriving during activation must not go negative
+            port.resync_clock()
+            self._start_wall = time.time()
             port.activate()
         except can.CanError as exc:
             raise BusError(f"Vector: cannot activate {self._name}: {exc}") from exc
-        self._start_wall = time.time()
         self._next_chip_request = 0.0
         self._chip_state = CanEventKind.ERROR_ACTIVE
 
@@ -285,18 +299,56 @@ class _VectorPort(VectorBus):  # pragma: no cover - needs the Vector driver (hil
     def __init__(self, index: int, config: CanConfig) -> None:
         self._state_events: list[tuple[float, CanEventKind]] = []
         self._events_lock = threading.Lock()
-        super().__init__(
-            channel=index,
-            channel_index=index,  # global index: no Vector Hardware Config app entry needed
-            app_name=None,
-            receive_own_messages=True,
-            listen_only=config.listen_only,
-            **bit_timing(config),
-        )
+        try:
+            super().__init__(
+                channel=index,
+                channel_index=index,  # global index: no Vector Hardware Config entry needed
+                app_name=None,
+                receive_own_messages=True,
+                listen_only=config.listen_only,
+                **bit_timing(config),
+            )
+        except can.CanError as exc:
+            # python-can raises after xlOpenPort (e.g. CANoe runs another bitrate) without
+            # closing the port: close it here, and say "in use" when that is the cause.
+            no_access = hasattr(self, "permission_mask") and not (
+                self.permission_mask & getattr(self, "mask", 0)
+            )
+            if hasattr(self, "port_handle"):
+                self._close_port()
+            if no_access:
+                raise PortInUse(str(exc)) from exc
+            raise
 
     @property
     def has_init_access(self) -> bool:
         return bool(self.permission_mask & self.mask)
+
+    def shutdown(self) -> None:
+        """python-can's shutdown stops at the first failing XL call; close everything."""
+        with contextlib.suppress(Exception):
+            can.BusABC.shutdown(self)
+        self._close_port()
+
+    def _close_port(self) -> None:
+        driver, port, mask = self.xldriver, self.port_handle, getattr(self, "mask", 0)
+        with contextlib.suppress(Exception):
+            driver.xlDeactivateChannel(port, mask)
+        with contextlib.suppress(Exception):
+            driver.xlClosePort(port)
+        with contextlib.suppress(Exception):
+            driver.xlCloseDriver()
+
+    def resync_clock(self) -> None:
+        offset = xlclass.XLuint64()
+        try:
+            try:
+                self.xldriver.xlGetSyncTime(self.port_handle, offset)
+            except can.CanError:
+                self.xldriver.xlGetChannelTime(self.port_handle, self.mask, offset)
+        except can.CanError:
+            return  # keep the offset python-can computed at open
+        self._time_offset = time.time() - offset.value * 1e-9
 
     def recv(self, timeout_s: float | None = None) -> can.Message | None:
         return super().recv(timeout_s)
