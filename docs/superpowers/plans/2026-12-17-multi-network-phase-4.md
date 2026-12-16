@@ -95,12 +95,27 @@
 - Consumes: Task 4.1, `scan_channels`.
 - Produces:
   - `class NetworkSetupDialog(QDialog)` với `__init__(config, *, connected=False, scan: Callable[[], ScanResult] = scan_channels, parent=None)` và `result_config() -> MeasurementConfig`.
-  - Bố cục theo mock-up trong design §5.10:
-    - bên trái là danh sách network (● bật, ○ tắt; tên, loại, channel) cùng các nút Add CAN, Add LIN, Remove, Duplicate;
-    - bên phải là form của network đang chọn: Name, Channel (combo + nút Scan hardware), Enabled.
-    - LIN có Role, Baudrate (1000–20000), Version.
-    - CAN có Bitrate (combo 125k/250k/500k/1M, cho nhập tay), CAN FD kèm Data bitrate (1M/2M/4M/5M/8M), Listen only.
-    - Databases là danh sách cùng Add…, Remove, Up, Down, Reload và vùng cảnh báo bên dưới.
+  - Bố cục dạng cây kiểu Simulation Setup của CANoe (Chi gửi ảnh 2026-12-17). Bên trái là cây, bên phải là thuộc tính của nút đang chọn:
+    ```
+    Networks
+    ├─ CAN Networks
+    │  └─ ● Body_CAN            [VN1610 (S/N 123) CAN 1]
+    │     ├─ Channel: VN1610 (S/N 123) CAN 1
+    │     └─ Databases
+    │        ├─ body.dbc
+    │        └─ body_ext.dbc   ⚠
+    └─ LIN Networks
+       └─ ● Seat_LIN            [VN1611 LIN 1]
+          ├─ Channel: VN1611 (S/N 456) LIN 1
+          └─ Databases
+             └─ seat.ldf
+    ```
+    - Nút gốc `CAN Networks` / `LIN Networks`: chuột phải hoặc nút bên dưới để Add CAN / Add LIN.
+    - Nút network (● bật, ○ tắt): bên phải là Name, Enabled và thông số bus. Chuột phải có Remove, Duplicate, Enable/Disable.
+    - LIN có Role, Baudrate (1000–20000), Version. CAN có Bitrate (combo 125k/250k/500k/1M, cho nhập tay), CAN FD kèm Data bitrate (1M/2M/4M/5M/8M), Listen only.
+    - Nút `Channel`: bên phải là combo channel và nút Scan hardware (hardware channel mapping).
+    - Nút `Databases`: bên phải là danh sách file với Add…, Remove, Up, Down, Reload và vùng cảnh báo. Mỗi file cũng là một nút con; file có cảnh báo mang dấu ⚠.
+    - Chưa có nút Nodes, Interactive Generators, Replay. Dòng gửi CAN (tương đương Interactive Generator) thêm vào cây ở giai đoạn 5.
   - Remove hỏi xác nhận (NET-03).
   - Khi `connected`: các ô thông số bus bị tắt và có dòng `"Disconnect to change bus settings. Databases can be changed now."` (NET-11).
   - OK bị chặn khi `rename` lỗi; lỗi hiện ngay cạnh ô Name.
@@ -108,6 +123,7 @@
 
 **Các bước:**
 - [ ] **Step 1: Viết test** dùng `scan` giả (2 LIN + 2 CAN, một CAN `in_use`):
+  - `test_tree_groups_networks_by_type_with_channel_and_databases`: cây có `CAN Networks` và `LIN Networks`, mỗi network có nút Channel và Databases với đúng file.
   - `test_add_can_and_lin_then_ok_returns_config`: chọn channel, đổi bitrate thành 250000, bật FD 2M. `result_config()` có đúng hai network với các thông số đó.
   - `test_channel_used_by_other_network_is_disabled`: item trong combo bị tắt và có chữ `used by`.
   - `test_lin_fields_only_for_lin_and_can_fields_only_for_can`.
