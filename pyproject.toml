@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "ldfparser>=0.26,<0.27",
+    "cantools>=46,<47",
 ]
 
 [project.optional-dependencies]
@@ -82,6 +83,19 @@ name = "bm_core stays pure (no Qt, no ctypes)"
 type = "forbidden"
 source_modules = ["bm_core"]
 forbidden_modules = ["PySide6", "ctypes"]
+
+[[tool.importlinter.contracts]]
+name = "Only bm_core.db.dbc reads DBC files (cantools)"
+type = "forbidden"
+source_modules = ["bm_core", "bm_hw", "bm_app", "bm_gui"]
+forbidden_modules = ["cantools"]
+ignore_imports = ["bm_core.db.dbc -> cantools"]
+
+[[tool.importlinter.contracts]]
+name = "bm_core does not use python-can"
+type = "forbidden"
+source_modules = ["bm_core"]
+forbidden_modules = ["can"]
 
 [[tool.importlinter.contracts]]
 name = "bm_app does not depend on Qt"
