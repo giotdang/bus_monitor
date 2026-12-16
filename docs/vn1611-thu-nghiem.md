@@ -53,6 +53,16 @@ Giai đoạn 1 thay phần lõi bên dưới (Session thành Measurement với m
 
 Nếu bước nào khác bản trước (PR #17), chụp màn hình thanh trạng thái và thông báo lỗi rồi gửi lại.
 
+## Giai đoạn 2 (database DBC): cài lại thư viện
+
+Giai đoạn 2 thêm thư viện `cantools` và `python-can`. Trước khi chạy bản mới:
+
+1. Trên máy có internet, chạy `download_packages.bat`. Thư mục `packages\` phải có thêm `cantools-46.0.0`, `python_can-4.6.1` và `wrapt-1.17.3-cp312-cp312-win_amd64`.
+2. Trên máy đích, chạy `setup.bat`.
+3. Mở app và Connect như ở giai đoạn 1. Trace và Signals vẫn decode LIN như trước.
+
+File `samples/demo_body.dbc` dùng để thử decode CAN. Việc này làm được khi có phần CAN ở giai đoạn 3.
+
 ## Những điều chưa kiểm chứng được (cần xem kết quả thật)
 
 Prototype các hàm `xlLin*` (SetChannelParams, SetDLC, SetChecksum, SetSlave, SwitchSlave, SendRequest, WakeUp) được viết theo tài liệu Vector nhưng chưa đối chiếu được với `vxlapi.h`. Nếu một hàm báo lỗi hoặc treo, đó là nơi cần sửa trước tiên (file `src/bm_hw/vector/xlapi.py`).
