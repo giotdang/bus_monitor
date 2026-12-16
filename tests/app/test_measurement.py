@@ -6,8 +6,10 @@ what several networks add: isolation of failures, one merged trace, the
 Stop/Disconnect rules for every network.
 """
 
+import re
 import time
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 import pytest
 
@@ -20,6 +22,7 @@ from bm_app.measurement import (
 from bm_app.registry import NetworkSetupError, create_bus
 from bm_core.bus import Bus, BusError, BusState, LinBus
 from bm_core.config import MeasurementConfig
+from bm_core.db import FrameKey, IssueLevel, LdfDatabase
 from bm_core.ldf import LdfModel
 from bm_core.network import BusKind, ChannelRef, LinParams, NetworkDef
 from bm_core.types import BusEvent, Direction, EventKind, LinConfig, LinEvent, Role
@@ -456,3 +459,66 @@ def test_reader_failing_at_start_ends_in_error(demo_model: LdfModel) -> None:
         wait_until(lambda r=runtime: r.dispatcher.error is not None)  # type: ignore[misc]
         assert m.runtime(1).state is NetworkState.ERROR
         m.disconnect()
+
+
+# ====================================================================== databases (phase 2)
+
+
+def renamed_ldf(path: Path) -> str:
+    """A copy of the sample LDF whose frame 0x30 is called LightValue2."""
+    text = SAMPLE.read_text(encoding="utf-8")
+    path.write_text(re.sub(r"\bLightValue\b", "LightValue2", text), encoding="utf-8")
+    return str(path)
+
+
+def test_runtime_database_merges_network_files(demo_model: LdfModel) -> None:
+    m, _ = measurement(demo_model, lin_net(1, databases=(str(SAMPLE), str(SAMPLE))))
+    report = m.connect()
+    runtime = m.runtime(1)
+    first = runtime.database.parts[0]
+    assert isinstance(first, LdfDatabase)
+    assert first.model() is runtime.ldf
+    assert "is defined in" in report.warnings[1]
+    assert m.databases()[1] is runtime.database
+    m.disconnect()
+
+
+def test_broken_second_database_is_a_warning(demo_model: LdfModel, tmp_path: Path) -> None:
+    junk = tmp_path / "junk.ldf"
+    junk.write_text("not an ldf", encoding="utf-8")
+    m, _ = measurement(demo_model, lin_net(1, databases=(str(SAMPLE), str(junk))))
+    report = m.connect()
+    assert report.failed == {}
+    assert "junk.ldf" in report.warnings[1]
+    assert m.runtime(1).state is NetworkState.CONNECTED
+    m.disconnect()
+
+
+def test_reload_picks_up_new_order_while_running(demo_model: LdfModel, tmp_path: Path) -> None:
+    a = str(SAMPLE)
+    b = renamed_ldf(tmp_path / "renamed.ldf")
+    m, _ = measurement(demo_model, lin_net(1, databases=(a, b)))
+    m.connect()
+    m.start()
+    assert m.databases()[1].frame(FrameKey(0x30)).name == "LightValue"  # type: ignore[union-attr]
+    issues = m.set_network_databases(1, (b, a))
+    assert issues
+    assert all(i.level is IssueLevel.WARNING for i in issues)  # duplicate ids only
+    assert m.runtime(1).state is NetworkState.RUNNING
+    assert m.databases()[1].frame(FrameKey(0x30)).name == "LightValue2"  # type: ignore[union-attr]
+    assert m.config.network(1).databases == (b, a)  # type: ignore[union-attr]
+    m.disconnect()
+
+
+def test_reload_failure_keeps_old_database(demo_model: LdfModel, tmp_path: Path) -> None:
+    copy = renamed_ldf(tmp_path / "copy.ldf")
+    m, _ = measurement(demo_model, lin_net(1, databases=(copy,)))
+    m.connect()
+    m.start()
+    old = m.databases()[1]
+    Path(copy).unlink()
+    issues = m.reload_databases(1)
+    assert [i.level for i in issues] == [IssueLevel.ERROR]
+    assert m.databases()[1] is old
+    assert m.runtime(1).state is NetworkState.RUNNING
+    m.disconnect()

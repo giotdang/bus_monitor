@@ -37,7 +37,14 @@ from bm_app.registry import NetworkSetupError, create_bus_for_network
 from bm_core.bus import Bus, BusState, LinBus
 from bm_core.clock import Clock, MonotonicClock
 from bm_core.config import MeasurementConfig
-from bm_core.ldf.loader import load_ldf
+from bm_core.db import (
+    DatabaseIssue,
+    DatabaseLoadError,
+    LdfDatabase,
+    MergedDatabase,
+    SignalDatabase,
+    load_network_database,
+)
 from bm_core.ldf.model import LdfModel
 from bm_core.network import BusKind, LinParams, NetworkDef, validate_networks
 from bm_core.responder import SlaveResponder
@@ -63,11 +70,19 @@ class NetworkRuntime:
         bus: Bus[Any, Any],
         ldf: LdfModel | None = None,
         *,
+        database: MergedDatabase | None = None,
         scheduler_clock: Clock | None = None,
     ) -> None:
+        """``ldf``: the first LDF of a LIN network (schedule, nodes); ``database``: every
+        database file of the network, for decoding (default: just ``ldf``)."""
         self.definition = definition
         self.bus = bus
         self.ldf = ldf
+        if database is None:
+            source = definition.databases[0] if definition.databases else definition.name
+            parts = [LdfDatabase(ldf, source)] if ldf is not None else []
+            database = MergedDatabase(definition.kind, parts)
+        self._database = database
         self.last_error: Exception | None = None
         self.offset_us = 0
         self._state = NetworkState.DISCONNECTED
@@ -102,6 +117,14 @@ class NetworkRuntime:
     @property
     def kind(self) -> BusKind:
         return self.definition.kind
+
+    @property
+    def database(self) -> MergedDatabase:
+        return self._database
+
+    def set_database(self, database: MergedDatabase) -> None:
+        """Swap the decoding database; safe while running (one reference assignment)."""
+        self._database = database
 
     @property
     def state(self) -> NetworkState:
@@ -272,6 +295,43 @@ class Measurement:
     def lin_runtimes(self) -> list[NetworkRuntime]:
         return [r for r in self.networks.values() if r.kind is BusKind.LIN]
 
+    # ------------------------------------------------------------ databases
+
+    def databases(self) -> dict[int, SignalDatabase]:
+        """The decoding database of every connected network, by network id."""
+        return {nid: runtime.database for nid, runtime in self.networks.items()}
+
+    def reload_databases(self, network_id: int) -> list[DatabaseIssue]:
+        """Read the network's database files again, in the configured order (DB-04).
+
+        Works in every state and never stops the bus. If every file fails while the
+        current database has some, the current one is kept.
+        """
+        net = self.config.network(network_id)
+        runtime = self.networks.get(network_id)
+        if net is None or runtime is None:
+            return []
+        fresh = load_network_database(net)
+        failed_all = bool(net.databases) and not fresh.parts
+        if not (failed_all and runtime.database.parts):
+            runtime.set_database(fresh)
+        return list(fresh.issues)
+
+    def set_network_databases(
+        self, network_id: int, databases: tuple[str, ...]
+    ) -> list[DatabaseIssue]:
+        """Change the database files of a network (allowed while connected) and reload."""
+        with self._lock:
+            nets = tuple(
+                dataclasses.replace(n, databases=databases) if n.id == network_id else n
+                for n in self.config.networks
+            )
+            self.config = dataclasses.replace(self.config, networks=nets)
+            runtime = self.networks.get(network_id)
+            if runtime is not None:
+                runtime.definition = dataclasses.replace(runtime.definition, databases=databases)
+        return self.reload_databases(network_id)
+
     # ------------------------------------------------------------ connect
 
     def connect(self) -> ConnectReport:
@@ -297,18 +357,27 @@ class Measurement:
                     failed[net.id] = str(exc) or type(exc).__name__
                 else:
                     self.networks[net.id] = runtime
+                    notes = [f"{net.name}: {issue}" for issue in runtime.database.issues]
                     try:
                         self._apply_lin_state(runtime)
                     except Exception as exc:  # a stale setup must not leak the claimed channels
-                        warnings[net.id] = f"{net.name}: setup not restored: {exc}"
+                        notes.append(f"{net.name}: setup not restored: {exc}")
+                    if notes:
+                        warnings[net.id] = "\n".join(notes)
             if self.networks:
                 self._state = MeasurementState.CONNECTED
             return ConnectReport(failed, warnings)
 
     def _open_network(self, net: NetworkDef) -> NetworkRuntime:
-        ldf = _load_network_ldf(net) if net.kind is BusKind.LIN else None
+        first = _load_first_ldf(net) if net.kind is BusKind.LIN else None
+        ldf = first.model() if first is not None else None
+        database = load_network_database(
+            net, preloaded={first.source: first} if first is not None else None
+        )
         bus = self._bus_factory(net, ldf)
-        runtime = NetworkRuntime(net, bus, ldf, scheduler_clock=self._scheduler_clock)
+        runtime = NetworkRuntime(
+            net, bus, ldf, database=database, scheduler_clock=self._scheduler_clock
+        )
         try:
             runtime.open()
         except BaseException:
@@ -410,14 +479,15 @@ def _time_then_network(event: BusEvent) -> tuple[int, int]:
     return (event.t_us, event.network)
 
 
-def _load_network_ldf(net: NetworkDef) -> LdfModel | None:
-    """The first LDF of a LIN network drives decoding, schedule and nodes (DB-06)."""
+def _load_first_ldf(net: NetworkDef) -> LdfDatabase | None:
+    """The first LDF of a LIN network drives schedule and nodes (DB-06); it must load."""
     for path in net.databases:
         if PurePath(path).suffix.lower() != ".ldf":
             continue
-        result = load_ldf(path)
-        if result.model is None:
-            first = result.errors[0].message if result.errors else "unknown error"
-            raise NetworkSetupError(f"{net.name}: cannot load LDF {path}: {first}")
-        return result.model
+        try:
+            return LdfDatabase.load(path)
+        except DatabaseLoadError as exc:
+            raise NetworkSetupError(
+                f"{net.name}: cannot load LDF {path}: {exc.issue.message}"
+            ) from exc
     return None
