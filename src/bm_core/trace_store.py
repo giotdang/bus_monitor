@@ -42,6 +42,7 @@ ROW_BYTES = _ROW.size  # 32
 DEFAULT_CAPACITY = 1_000_000
 FD_SLOT = 64
 DEFAULT_FD_POOL_BYTES = 16 * 1024 * 1024
+_SLOT_MASK = 0xFFFFFFFF  # the row keeps the FD slot number modulo 2**32
 
 _CAN = 0x80  # kind code bit: the row is a CAN event
 _F_EXTENDED = 1 << 0
@@ -194,10 +195,11 @@ class TraceStore:
                 fid_value = e.can_id
                 checksum = 0
                 if len(data) > 8:
-                    slot = self._fd_written
-                    at = (slot % self._fd_slots) * FD_SLOT
+                    written = self._fd_written
+                    at = (written % self._fd_slots) * FD_SLOT
                     self._fd_pool[at : at + len(data)] = data
-                    self._fd_written += 1
+                    slot = written & _SLOT_MASK
+                    self._fd_written = written + 1
             pack_into(
                 buf,
                 (total % capacity) * ROW_BYTES,
@@ -246,8 +248,10 @@ class TraceStore:
         )
         lost = False
         if length > 8:
-            if slot + self._fd_slots >= self._fd_written:
-                at = (slot % self._fd_slots) * FD_SLOT
+            written = self._fd_written
+            age = ((written & _SLOT_MASK) - slot) & _SLOT_MASK  # payloads stored since
+            if 0 < age <= self._fd_slots:
+                at = ((written - age) % self._fd_slots) * FD_SLOT
                 data = bytes(self._fd_pool[at : at + length])
             else:
                 lost = True
@@ -310,16 +314,40 @@ class TraceView:
         self._next = store.first_seq
         self.refresh()
 
-    def refresh(self) -> int:
-        """Examine events appended since the last call; return how many matched."""
+    def overwritten(self) -> int:
+        """How many rows at the head of the view the store no longer holds (no change)."""
+        start = bisect.bisect_left(self._seqs, self._store.first_seq, lo=self._start)
+        return start - self._start
+
+    def drop_overwritten(self) -> int:
+        """Forget the rows the ring overwrote (or ``clear`` dropped); return how many.
+
+        The remaining rows keep their sequence numbers; positions shift by the count.
+        """
         store = self._store
         seqs = self._seqs
-        # Rows that left the store.
         self._next = max(self._next, store.first_seq)
-        self._start = bisect.bisect_left(seqs, store.first_seq, lo=self._start)
+        dropped = self.overwritten()
+        self._start += dropped
         if self._start > 4096 and self._start * 2 > len(seqs):
             del seqs[: self._start]  # reclaim memory
             self._start = 0
+        return dropped
+
+    def position_of(self, seq: int) -> int | None:
+        """Position of the row with this sequence number, None when it is not in the view."""
+        seqs = self._seqs
+        i = bisect.bisect_left(seqs, seq, lo=self._start)
+        if i < len(seqs) and seqs[i] == seq:
+            return i - self._start
+        return None
+
+    def refresh(self) -> int:
+        """Drop overwritten rows, examine events appended since the last call;
+        return how many matched."""
+        store = self._store
+        seqs = self._seqs
+        self.drop_overwritten()
         added = 0
         predicate = self._predicate
         for seq in range(self._next, store.total_appended):
