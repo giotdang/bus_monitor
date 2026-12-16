@@ -59,6 +59,7 @@ class JitterSummary:
     mean_us: float
     p99_us: float
     resyncs: int
+    p50_us: float = 0.0
 
 
 class JitterStats:
@@ -89,6 +90,7 @@ class JitterStats:
             mean_us=statistics.fmean(samples),
             p99_us=p99,
             resyncs=resyncs,
+            p50_us=samples[len(samples) // 2],
         )
 
 

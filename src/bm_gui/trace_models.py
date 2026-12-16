@@ -46,7 +46,9 @@ FIXED_COLUMNS = (
 
 
 class _TreeModel(QAbstractItemModel):
-    """Common tree mechanics. internalId 0 = top-level row, n>0 = child of top row n-1."""
+    """Common tree mechanics. internalId 0 = top-level row, n>0 = child of the top row whose
+    key is n-1. The key is the row position unless a model keeps a stabler one (the scroll
+    model uses the event's sequence number, so children survive rows leaving at the top)."""
 
     columns: tuple[str, ...] = ()
     decoded_column = -1
@@ -74,6 +76,12 @@ class _TreeModel(QAbstractItemModel):
     def top_html(self, row: int, column: int) -> str | None:
         return None
 
+    def _key_of(self, row: int) -> int:
+        return row
+
+    def _row_of(self, key: int) -> int | None:
+        return key
+
     # ----- tree structure
     def columnCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # noqa: B008
         return len(self.columns)
@@ -82,7 +90,7 @@ class _TreeModel(QAbstractItemModel):
         if not parent.isValid():
             return self.top_count()
         if parent.internalId() == 0 and parent.column() == 0:
-            return len(self._signals(parent.row()))
+            return len(self._signals(self._key_of(parent.row())))
         return 0
 
     def index(
@@ -99,12 +107,13 @@ class _TreeModel(QAbstractItemModel):
             return self.createIndex(row, column, 0)
         if parent.internalId() != 0:
             return QModelIndex()
-        return self.createIndex(row, column, parent.row() + 1)
+        return self.createIndex(row, column, self._key_of(parent.row()) + 1)
 
     def parent(self, index: QModelIndex | QPersistentModelIndex = QModelIndex()) -> QModelIndex:  # type: ignore[override]  # noqa: B008
         if not index.isValid() or index.internalId() == 0:
             return QModelIndex()
-        return self.createIndex(index.internalId() - 1, 0, 0)
+        row = self._row_of(index.internalId() - 1)
+        return QModelIndex() if row is None else self.createIndex(row, 0, 0)
 
     def hasChildren(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> bool:  # noqa: B008
         return self.rowCount(parent) > 0
@@ -119,12 +128,15 @@ class _TreeModel(QAbstractItemModel):
             return self.columns[section]
         return None
 
-    def _signals(self, row: int) -> list[DecodedSignal]:
-        cached = self._children_cache.get(row)
+    def _signals(self, key: int) -> list[DecodedSignal]:
+        cached = self._children_cache.get(key)
         if cached is None:
+            row = self._row_of(key)
+            if row is None:
+                return []
             if len(self._children_cache) > 2000:
                 self._children_cache.clear()
-            cached = self._children_cache[row] = self.top_signals(row)
+            cached = self._children_cache[key] = self.top_signals(row)
         return cached
 
     # ----- data
@@ -179,7 +191,6 @@ class ScrollModel(_TreeModel):
         self._errors_only = False
         self._text = ""
         self._view: TraceView = store.view(row_matcher("", False, databases))
-        self._seen_first_seq = store.first_seq
         self._cached_row: tuple[int, RowText] | None = None
 
     # ----- filter / source
@@ -196,18 +207,24 @@ class ScrollModel(_TreeModel):
         self._children_cache.clear()
         self._cached_row = None
         self._view = self._store.view(row_matcher(self._text, self._errors_only, self._databases))
-        self._seen_first_seq = self._store.first_seq
         self.endResetModel()
 
     def refresh(self) -> int:
-        """Call after events were appended to the store. Returns the number of new rows."""
-        old = len(self._view)
-        if self._store.first_seq != self._seen_first_seq:
-            # the ring dropped old events or the store was cleared: positions moved
-            self._rebuild_view()
-            return len(self._view)
-        self._view.refresh()
-        new = len(self._view)
+        """Call after events were appended to the store. Returns the number of new rows.
+
+        Rows the ring overwrote (or Clear dropped) leave at the top, new rows join at
+        the bottom; the model is never reset, so a full ring stays cheap.
+        """
+        view = self._view
+        gone = view.overwritten()
+        if gone:
+            self.beginRemoveRows(QModelIndex(), 0, gone - 1)
+            view.drop_overwritten()
+            self._cached_row = None  # keyed by position
+            self.endRemoveRows()
+        old = len(view)
+        view.refresh()
+        new = len(view)
         if new > old:
             self.beginInsertRows(QModelIndex(), old, new - 1)
             self.endInsertRows()
@@ -216,6 +233,12 @@ class ScrollModel(_TreeModel):
     # ----- rows
     def top_count(self) -> int:
         return len(self._view)
+
+    def _key_of(self, row: int) -> int:
+        return self._view.seq(row)
+
+    def _row_of(self, key: int) -> int | None:
+        return self._view.position_of(key)
 
     def _text_of(self, row: int) -> RowText:
         cached = self._cached_row

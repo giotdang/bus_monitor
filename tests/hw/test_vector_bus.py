@@ -79,7 +79,7 @@ def test_library_missing_is_reported_cleanly() -> None:
 # ------------------------------------------------------------------ discovery
 
 
-def test_channel_infos_only_lists_lin_channels() -> None:
+def test_channel_infos_describe_a_lin_channel() -> None:
     can_only = xl.XlChannelInfo(
         index=0, mask=1, hw_type=63, hw_index=0, hw_channel=0, name="VN1611 CAN",
         serial=1, lin_capable=False, on_bus=False,
@@ -402,3 +402,75 @@ def test_runtime_runs_a_schedule_on_the_vector_backend(demo_model: LdfModel) -> 
     first = events[0]
     assert first.frame_id == 0x10
     assert api.calls_named("lin_set_slave")
+
+
+# ------------------------------------------------------------------ phase 3: CAN in the scan
+
+
+def test_scan_lists_can_and_lin_channels() -> None:
+    def channel(
+        index: int, name: str, *, lin_capable: bool = False, **kw: bool
+    ) -> xl.XlChannelInfo:
+        return xl.XlChannelInfo(
+            index=index, mask=1 << index, hw_type=57, hw_index=0, hw_channel=index, name=name,
+            serial=7, lin_capable=lin_capable, on_bus=False, **kw,
+        )  # fmt: skip
+
+    api = FakeXlApi(
+        [
+            channel(0, "VN1630 LIN", lin_capable=True),
+            channel(1, "VN1630 CAN FD", can_capable=True, fd_capable=True),
+            channel(2, "VN1630 CAN", can_capable=True),
+            channel(3, "VN1630 D/IO"),  # neither: not listed
+        ]
+    )
+    by_name = {c.device.split(" (")[0]: c for c in channel_infos(api)}
+    assert sorted(by_name) == ["VN1630 CAN", "VN1630 CAN FD", "VN1630 LIN"]
+    assert by_name["VN1630 LIN"].bus_kinds == frozenset({BusKind.LIN})
+    assert by_name["VN1630 LIN"].roles == (Role.MASTER, Role.SLAVE)
+    fd = by_name["VN1630 CAN FD"]
+    assert fd.bus_kinds == frozenset({BusKind.CAN})
+    assert fd.fd_capable
+    assert fd.roles == ()
+    classic = by_name["VN1630 CAN"]
+    assert classic.bus_kinds == frozenset({BusKind.CAN})
+    assert not classic.fd_capable
+    assert {c.device_key for c in by_name.values()} == {"S/N 7"}
+
+
+def test_lin_start_does_not_reset_the_device_clock() -> None:
+    api = FakeXlApi()
+    api.device_time_ns = 5_000_000_000  # the device has been running for 5 s
+    bus = make(api)
+    bus.open(MASTER)
+    bus.start()
+    assert api.calls_named("activate_channel") == [("activate_channel", False)]
+    api.push_event(xl.XlEvent(xl.LIN_WAKEUP, 5_002_000_000, 0, flag=1))
+    (event,) = drain(bus, 1)
+    assert event.t_us == 2000
+    bus.close()
+
+
+def test_registry_creates_vector_can_bus() -> None:
+    from bm_app.registry import create_bus_for_network
+    from bm_core.network import CanParams
+    from bm_hw.vector.vector_can import VectorCanBus
+
+    net = NetworkDef(3, "CAN1", BusKind.CAN, ChannelRef("vector", "57:0:0"), CanParams())
+    bus = create_bus_for_network(net)  # nothing is opened here
+    assert isinstance(bus, VectorCanBus)
+    assert bus.channel_id == "57:0:0"
+
+
+def test_lin_start_falls_back_to_clock_reset_without_sync_time() -> None:
+    api = FakeXlApi()
+    api.fail_on["get_sync_time"] = 0x0F  # some drivers do not offer xlGetSyncTime
+    api.device_time_ns = 5_000_000_000
+    bus = make(api)
+    bus.open(MASTER)
+    bus.start()
+    assert api.calls_named("activate_channel") == [("activate_channel", True)]
+    api.push_event(xl.XlEvent(xl.LIN_WAKEUP, 2_000_000, 0, flag=1))
+    (event,) = drain(bus, 1)
+    assert event.t_us == 2000
+    bus.close()

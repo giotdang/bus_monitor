@@ -25,6 +25,8 @@ from typing import Protocol
 XL_INTERFACE_VERSION_V3 = 3
 XL_BUS_TYPE_LIN = 0x00000002
 XL_BUS_COMPATIBLE_LIN = 0x00000002
+XL_BUS_COMPATIBLE_CAN = 0x00000001
+XL_CHANNEL_FLAG_CANFD_ISO_SUPPORT = 0x80000000
 XL_ACTIVATE_NONE = 0
 XL_ACTIVATE_RESET_CLOCK = 8
 XL_INVALID_PORTHANDLE = -1
@@ -225,6 +227,8 @@ class XlChannelInfo:
     serial: int
     lin_capable: bool
     on_bus: bool  # another application has the channel active
+    can_capable: bool = False
+    fd_capable: bool = False  # CAN FD (ISO)
 
     @property
     def channel_id(self) -> str:
@@ -274,6 +278,10 @@ class XlApi(Protocol):
     def lin_send_request(self, port: int, mask: int, frame_id: int) -> None: ...
     def lin_wake_up(self, port: int, mask: int) -> None: ...
     def activate_channel(self, port: int, mask: int, reset_clock: bool) -> None: ...
+    def get_sync_time(self, port: int) -> int:
+        """The device clock now (ns), the base of event timestamps."""
+        ...
+
     def deactivate_channel(self, port: int, mask: int) -> None: ...
     def set_notification(self, port: int) -> int:
         """Register a wake-up event for received data; returns an opaque handle."""
@@ -319,6 +327,7 @@ class RealXlApi:
             "xlSetNotification": [port, ctypes.POINTER(XLhandle), ctypes.c_int],
             "xlReceive": [port, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(XLevent)],
             "xlFlushReceiveQueue": [port],
+            "xlGetSyncTime": [port, ctypes.POINTER(ctypes.c_uint64)],
             # LIN: prototypes from Vector's documentation, verify on hardware
             "xlLinSetChannelParams": [port, XLaccess, XLlinStatPar],
             "xlLinSetDLC": [port, XLaccess, ctypes.POINTER(ctypes.c_ubyte)],
@@ -375,6 +384,8 @@ class RealXlApi:
                     serial=ch.serialNumber,
                     lin_capable=bool(ch.channelBusCapabilities & XL_BUS_COMPATIBLE_LIN),
                     on_bus=bool(ch.isOnBus),
+                    can_capable=bool(ch.channelBusCapabilities & XL_BUS_COMPATIBLE_CAN),
+                    fd_capable=bool(ch.channelCapabilities & XL_CHANNEL_FLAG_CANFD_ISO_SUPPORT),
                 )
             )
         return result
@@ -449,6 +460,11 @@ class RealXlApi:
 
     def deactivate_channel(self, port: int, mask: int) -> None:
         self._check(self._dll.xlDeactivateChannel(port, mask), "xlDeactivateChannel")
+
+    def get_sync_time(self, port: int) -> int:
+        value = ctypes.c_uint64()
+        self._check(self._dll.xlGetSyncTime(port, ctypes.byref(value)), "xlGetSyncTime")
+        return int(value.value)
 
     # ----- receiving
     def set_notification(self, port: int) -> int:

@@ -27,3 +27,16 @@ def lin_channel() -> ChannelInfo:
     if not free:
         pytest.skip("no free Vector LIN channel (close CANoe and other tools)")
     return free[0]
+
+
+@pytest.fixture(scope="session")
+def can_pair() -> tuple[str, str]:
+    """Two wired CAN channels (e.g. VN1610 CAN1 and VN1611 CAN), as XL channel ids.
+
+    ``set BM_CAN_A=<hw_type:hw_index:hw_channel>`` and ``BM_CAN_B=...``; the ids are
+    printed by ``python tools/run_config.py --list``.
+    """
+    a, b = os.environ.get("BM_CAN_A"), os.environ.get("BM_CAN_B")
+    if not a or not b:
+        pytest.skip("set BM_CAN_A and BM_CAN_B to two wired, terminated CAN channels")
+    return a, b

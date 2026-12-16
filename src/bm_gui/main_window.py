@@ -224,9 +224,10 @@ class MainWindow(QMainWindow):
             NetworkState.ERROR: f"Error: {runtime.last_error}",
         }[runtime.state]
         parts = [state]
-        if runtime.config is not None:
-            parts.append("Master" if runtime.config.role is Role.MASTER else "Slave")
-            parts.append(f"{runtime.config.baudrate} bit/s")
+        lin = runtime.lin_config
+        if lin is not None:
+            parts.append("Master" if lin.role is Role.MASTER else "Slave")
+            parts.append(f"{lin.baudrate} bit/s")
         if (
             self._channel is not None
             and len(self._measurement.networks if self._measurement else ()) == 1

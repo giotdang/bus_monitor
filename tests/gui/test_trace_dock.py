@@ -135,3 +135,23 @@ def test_decoded_checkbox_hides_column(dock: TraceDock) -> None:
     dock._decoded.setChecked(True)
     assert not dock.scroll_view.isColumnHidden(7)
     assert QModelIndex().isValid() is False
+
+
+def test_full_ring_refresh_is_incremental(qapp: QApplication) -> None:
+    from bm_core.trace_store import TraceStore
+    from bm_gui.trace_models import ScrollModel
+
+    store = TraceStore(1000)
+    model = ScrollModel(store, {})
+    resets: list[int] = []
+    model.modelReset.connect(lambda: resets.append(1))
+    t = 0
+    for _ in range(50):  # 5000 events in batches of 100
+        store.extend(
+            LinEvent(t_us=(t := t + 1), kind=EventKind.NO_RESPONSE, frame_id=0x10)
+            for _ in range(100)
+        )
+        model.refresh()
+        assert model.rowCount() == min(t, 1000)
+    assert resets == []
+    assert model.index(0, 0).data() == "0.004001"  # oldest held: event 4001 (t_us 4001)

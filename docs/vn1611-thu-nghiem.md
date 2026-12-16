@@ -61,7 +61,65 @@ Giai đoạn 2 thêm thư viện `cantools` và `python-can`. Trước khi chạ
 2. Trên máy đích, chạy `setup.bat`.
 3. Mở app và Connect như ở giai đoạn 1. Trace và Signals vẫn decode LIN như trước.
 
-File `samples/demo_body.dbc` dùng để thử decode CAN. Việc này làm được khi có phần CAN ở giai đoạn 3.
+File `samples/demo_body.dbc` dùng để thử decode CAN (giai đoạn 3, xem mục bên dưới).
+
+## Giai đoạn 3 (CAN): chạy bằng script `tools/run_config.py`
+
+Giao diện chưa có hộp thoại Network setup (giai đoạn 4), nên CAN được thử bằng script chạy không giao diện. Script đọc một file `.bmcfg`, Connect, Start, in số frame mỗi giây, rồi Stop và Disconnect (kể cả khi bấm Ctrl+C). Khi báo kết quả, hãy dán lại **toàn bộ** output.
+
+### Lấy channel id
+
+```
+python tools/run_config.py --list
+```
+
+Mỗi dòng có dạng `vector <hw_type:hw_index:hw_channel>: <tên channel> [CAN FD]`. Ví dụ `vector 73:0:0: VN1610 Channel 1 (S/N 12345) [CAN FD]`. Mở `samples\bench_vn1610_vn1611.bmcfg` bằng Notepad và sửa ba giá trị `channel_id` cho đúng máy:
+
+- `Body_CAN`: VN1610 CAN1 (500 kbit/s, gửi `0x1A0` mỗi 10 ms);
+- `Echo_CAN`: CAN của VN1611;
+- `Seat_LIN`: LIN của VN1611 (Master, 19200, schedule `NormalTable`).
+
+`tools\vn1611_probe.py` cũng in channel id, nhưng chỉ liệt kê LIN.
+
+### AT-02 bản script: hai CAN nối nhau
+
+1. Nối VN1610 CAN1 với CAN của VN1611 (CAN_H với CAN_H, CAN_L với CAN_L), có điện trở 120 Ω ở cả hai đầu. Cấp 12 V cho chân LIN của VN1611 nếu muốn thử LIN cùng lúc.
+2. Đóng CANoe.
+3. Chạy `python tools/run_config.py samples\bench_vn1610_vn1611.bmcfg --seconds 30`.
+4. Kỳ vọng:
+   - `Body_CAN` có `tx` tăng khoảng 100 mỗi giây, `Echo_CAN` có `rx` tăng tương ứng, `errors 0`;
+   - dòng Summary `Body_CAN: cyclic 0x1A0 lateness ...` cho biết độ trễ chu kỳ (mean/p99/max).
+
+Nếu `Body_CAN` báo `transmit queue is full`, nghĩa là không có node nào ACK frame (kiểm tra dây và điện trở). Dòng đó tự tắt, các network khác vẫn chạy.
+
+### AT-05: một channel bị CANoe giữ
+
+1. Mở CANoe, cấu hình dùng VN1610 CAN1 và bắt đầu measurement.
+2. Chạy lại lệnh ở AT-02.
+3. Kỳ vọng: dòng `Connect: Body_CAN FAILED: Vector: VN1610 ... is in use by another application ...`, còn `Echo_CAN` và `Seat_LIN` vẫn connect và chạy.
+
+### Đo sớm AT-10 (10 phút)
+
+```
+python tools/run_config.py samples\bench_vn1610_vn1611.bmcfg --seconds 600
+```
+
+Gửi lại các dòng Summary: jitter schedule LIN (p50/p99/max) và độ trễ chu kỳ CAN (mean/p99/max). Số đo này dùng để quyết định ở giai đoạn 4 có cần giữ lại event để sắp đúng thứ tự giữa các network hay không.
+
+### Test phần cứng tự động
+
+```
+set LIN_HIL=1
+set BM_CAN_A=<channel id của VN1610 CAN1>
+set BM_CAN_B=<channel id của CAN trên VN1611>
+pytest -m hil tests\hil
+```
+
+`test_hundred_frames_arrive` cần hai CAN nối nhau như ở AT-02. `test_channel_held_by_canoe_is_in_use` chỉ chạy khi CANoe đang giữ `BM_CAN_A`, nếu không thì được bỏ qua.
+
+### Thay đổi về thời gian LIN
+
+Từ giai đoạn 3, LIN không còn reset đồng hồ thiết bị khi Start (`XL_ACTIVATE_RESET_CLOCK`), vì việc đó làm lệch đồng hồ của CAN trên cùng VN1611. Thời gian event LIN được tính từ `xlGetSyncTime` đọc ngay trước khi kích hoạt channel. Nếu thời gian trong Trace LIN trông sai (âm, nhảy lớn), hãy báo lại.
 
 ## Những điều chưa kiểm chứng được (cần xem kết quả thật)
 
@@ -75,5 +133,9 @@ Prototype các hàm `xlLin*` (SetChannelParams, SetDLC, SetChecksum, SetSlave, S
 | Sửa data phản hồi khi bus đang chạy | Gọi lại `xlLinSetSlave` với ID đã đăng ký |
 | Cờ lỗi checksum của sự kiện LIN_MSG | `(flags & 0x81) == 0x81` là checksum error; cờ `0x40` là frame do chính kênh gửi (Tx) |
 | Kênh đang bị ứng dụng khác dùng | Dựa vào cờ `isOnBus` của cấu hình kênh và quyền init khi mở cổng |
-| Timestamp | Nano giây, bắt đầu từ 0 khi kích hoạt kênh (`XL_ACTIVATE_RESET_CLOCK`) |
+| Timestamp LIN | Nano giây theo đồng hồ thiết bị; app trừ đi `xlGetSyncTime` đọc ngay trước khi kích hoạt (không reset đồng hồ) |
+| CAN: chip state | Hỏi `xlCanRequestChipState` mỗi 500 ms; chỉ ghi vào Trace khi trạng thái đổi |
+| CAN: kênh bị app khác giữ | python-can không báo lỗi; app tự kiểm tra quyền init (`permission_mask`) |
+| CAN: CANoe giữ kênh với bitrate khác | python-can báo lỗi cấu hình khi mở; app đóng cổng và vẫn báo "in use" |
+| CAN: đồng hồ | Mỗi lần Start đồng bộ lại `xlGetSyncTime` với giờ PC (dự phòng `xlGetChannelTime`) |
 | Go-to-sleep của Master | Chưa cài (báo lỗi rõ ràng), cần thử trên thiết bị |

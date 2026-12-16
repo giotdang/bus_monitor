@@ -11,6 +11,7 @@ requires-python = ">=3.12"
 dependencies = [
     "ldfparser>=0.26,<0.27",
     "cantools>=46,<47",
+    "python-can>=4.6,<5",  # bm_hw imports it directly (virtual and Vector CAN)
 ]
 
 [project.optional-dependencies]

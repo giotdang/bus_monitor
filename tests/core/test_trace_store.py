@@ -362,3 +362,38 @@ def test_stale_view_never_returns_another_network() -> None:
         store.append(LinEvent(i, EventKind.FRAME, 1, network=1))
     with pytest.raises(IndexError):
         view[0]
+
+
+# ----------------------------------------------------------------- phase 3: full ring
+
+
+def test_view_drop_overwritten_keeps_remaining_rows() -> None:
+    store = TraceStore(4)
+    view = store.view(TraceFilter())
+    store.extend(frame(t) for t in range(4))
+    view.refresh()
+    first_seq = view.seq(0)
+    store.extend(frame(t) for t in range(4, 7))  # pushes 3 rows out
+    assert view.overwritten() == 3
+    assert view.drop_overwritten() == 3
+    assert len(view) == 1
+    assert view.seq(0) == first_seq + 3  # sequence numbers never change
+    assert view[0].t_us == 3
+    assert view.drop_overwritten() == 0
+    assert view.refresh() == 3
+    assert [e.t_us for e in view] == [3, 4, 5, 6]
+    assert view.position_of(view.seq(2)) == 2
+    assert view.position_of(first_seq) is None  # dropped
+
+
+def test_fd_slot_counter_wraps() -> None:
+    store = TraceStore(16, fd_pool_bytes=3 * 64)  # 3 slots: not a divisor of 2**32
+    store._fd_written = 2**32 - 2
+    payloads = [bytes([i]) * 12 for i in range(5)]
+    store.extend(
+        CanEvent(t, CanEventKind.FRAME, can_id=0x100, fd=True, data=payloads[t]) for t in range(5)
+    )
+    rows = list(store.rows())
+    assert [r.payload_lost for r in rows] == [True, True, False, False, False]
+    assert [r.data for r in rows[2:]] == payloads[2:]
+    assert [r.data for r in rows[:2]] == [p[:8] for p in payloads[:2]]

@@ -1,0 +1,86 @@
+{
+  "schema_version": 2,
+  "networks": [
+    {
+      "id": 1,
+      "name": "Body_CAN",
+      "kind": "CAN",
+      "channel": {
+        "backend": "vector",
+        "channel_id": "73:0:0"
+      },
+      "params": {
+        "bitrate": 500000,
+        "fd": false,
+        "data_bitrate": null,
+        "listen_only": false,
+        "sample_point": null
+      },
+      "databases": [
+        "demo_body.dbc"
+      ],
+      "enabled": true
+    },
+    {
+      "id": 2,
+      "name": "Echo_CAN",
+      "kind": "CAN",
+      "channel": {
+        "backend": "vector",
+        "channel_id": "63:0:0"
+      },
+      "params": {
+        "bitrate": 500000,
+        "fd": false,
+        "data_bitrate": null,
+        "listen_only": false,
+        "sample_point": null
+      },
+      "databases": [
+        "demo_body.dbc"
+      ],
+      "enabled": true
+    },
+    {
+      "id": 3,
+      "name": "Seat_LIN",
+      "kind": "LIN",
+      "channel": {
+        "backend": "vector",
+        "channel_id": "63:0:1"
+      },
+      "params": {
+        "role": "MASTER",
+        "baudrate": 19200,
+        "version": "2.2"
+      },
+      "databases": [
+        "demo_lin22.ldf"
+      ],
+      "enabled": true
+    }
+  ],
+  "lin_state": {
+    "3": {
+      "responses": [],
+      "simulated_nodes": [],
+      "schedule": "NormalTable"
+    }
+  },
+  "can_send": {
+    "1": [
+      {
+        "name": "BodyStatus",
+        "can_id": 416,
+        "extended": false,
+        "fd": false,
+        "brs": false,
+        "data": "00 00 00 00 00 00 00 00",
+        "cycle_ms": 10,
+        "enabled": true
+      }
+    ]
+  },
+  "traces": [],
+  "window_state": null
+}

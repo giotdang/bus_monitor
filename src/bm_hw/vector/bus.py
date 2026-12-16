@@ -27,8 +27,9 @@ import threading
 import time
 import weakref
 from collections.abc import Callable
+from typing import Any
 
-from bm_core.bus import BusCapabilities, BusError, ChannelInfo, LinBus
+from bm_core.bus import Bus, BusCapabilities, BusError, ChannelInfo, LinBus
 from bm_core.ldf.model import LdfModel
 from bm_core.network import BusKind
 from bm_core.protocol import checksum_model_for
@@ -63,7 +64,7 @@ _CHECKSUM_FLAG = {
 
 
 #: buses holding a port right now; closed at exit so the channel is never left claimed
-_OPEN_BUSES: weakref.WeakSet[VectorXlBus] = weakref.WeakSet()
+_OPEN_BUSES: weakref.WeakSet[Bus[Any, Any]] = weakref.WeakSet()
 
 
 def close_all_buses() -> None:
@@ -77,12 +78,12 @@ atexit.register(close_all_buses)
 
 
 def channel_infos(api: XlApi) -> list[ChannelInfo]:
-    """LIN channels the driver knows, as the Connect dialog lists them."""
+    """LIN and CAN channels the driver knows, as the scan lists them."""
     result: list[ChannelInfo] = []
     api.open_driver()
     try:
         for ch in api.channels():
-            if ch.lin_capable:
+            if ch.lin_capable or ch.can_capable:
                 result.append(_to_channel_info(ch))
     finally:
         api.close_driver()
@@ -91,14 +92,22 @@ def channel_infos(api: XlApi) -> list[ChannelInfo]:
 
 def _to_channel_info(ch: XlChannelInfo) -> ChannelInfo:
     device = f"{ch.name} (S/N {ch.serial})" if ch.serial else ch.name
+    kinds = set()
+    if ch.lin_capable:
+        kinds.add(BusKind.LIN)
+    if ch.can_capable:
+        kinds.add(BusKind.CAN)
     return ChannelInfo(
         backend="vector",
         channel_id=ch.channel_id,
         device=device,
-        roles=(Role.MASTER, Role.SLAVE),
+        roles=(Role.MASTER, Role.SLAVE) if ch.lin_capable else (),
         active=ch.on_bus,
-        capabilities=BusCapabilities(can_send_header=True, can_respond=True, is_live=True),
-        bus_kinds=frozenset({BusKind.LIN}),
+        capabilities=BusCapabilities(
+            can_send_header=ch.lin_capable, can_respond=ch.lin_capable, is_live=True
+        ),
+        bus_kinds=frozenset(kinds),
+        fd_capable=ch.can_capable and ch.fd_capable,
         device_key=f"S/N {ch.serial}" if ch.serial else f"hw {ch.hw_type}:{ch.hw_index}",
     )
 
@@ -125,6 +134,7 @@ class VectorXlBus(LinBus):
         self._driver_open = False
         self._activated = False
         self._start_ns = 0
+        self._t_dev0 = 0  # device clock (ns) when this bus started
         self._lock = threading.RLock()
 
     # ------------------------------------------------------------ helpers
@@ -235,11 +245,20 @@ class VectorXlBus(LinBus):
     def _do_start(self) -> None:
         try:
             self.api.flush_receive_queue(self._port)
-            self.api.activate_channel(self._port, self._mask, reset_clock=True)
+            # No clock reset: it would move the clock under the device's other ports
+            # (CAN on the same VN1611). Read it just before activating so no event of
+            # this run can be earlier than time zero. Drivers without xlGetSyncTime
+            # fall back to resetting the clock, as before phase 3.
+            try:
+                self._t_dev0 = self.api.get_sync_time(self._port)
+                reset = False
+            except XlError:
+                self._t_dev0, reset = 0, True
+            self._start_ns = time.perf_counter_ns()  # same moment as _t_dev0
+            self.api.activate_channel(self._port, self._mask, reset_clock=reset)
             self._activated = True
         except XlError as exc:
             raise self._wrap(exc, "cannot activate the channel") from exc
-        self._start_ns = time.perf_counter_ns()
 
     def _do_stop(self) -> None:
         try:
@@ -299,13 +318,13 @@ class VectorXlBus(LinBus):
         return events
 
     def now_us(self) -> int:
-        # XL timestamps start at 0 when the channel is activated (reset clock)
+        # PC clock since start, close to the device clock since _t_dev0
         return (time.perf_counter_ns() - self._start_ns) // 1000
 
     # ------------------------------------------------------------ event mapping
 
     def _convert(self, e: XlEvent) -> LinEvent | None:
-        t_us = e.t_ns // 1000
+        t_us = max(0, (e.t_ns - self._t_dev0) // 1000)
         if e.tag == xl.LIN_MSG:
             crc_error = (e.msg_flags & xl.XL_LIN_MSGFLAG_CRCERROR) == xl.XL_LIN_MSGFLAG_CRCERROR
             sent = bool(e.msg_flags & xl.XL_LIN_MSGFLAG_TX) and not crc_error
