@@ -5,11 +5,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QComboBox
 
-from lin_app.connection import ConnectionRequest, open_session
-from lin_app.session import Session
-from lin_core.bus import ChannelInfo
-from lin_core.types import Fault, LinVersion, Role
-from lin_gui.responder_dock import ResponderDock, parse_hex_bytes, parse_value
+from bm_app.connection import ConnectionRequest, open_session
+from bm_app.session import Session
+from bm_core.bus import ChannelInfo
+from bm_core.types import Fault, LinVersion, Role
+from bm_gui.responder_dock import ResponderDock, parse_hex_bytes, parse_value
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")

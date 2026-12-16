@@ -2,7 +2,7 @@
 
 import pytest
 
-from lin_core.clock import FakeClock, MonotonicClock
+from bm_core.clock import FakeClock, MonotonicClock
 
 
 def test_fake_clock_sleep_jumps_forward() -> None:

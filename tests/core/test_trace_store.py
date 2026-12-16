@@ -4,9 +4,9 @@ import time
 
 import pytest
 
-from lin_core.stats import MIN_SPAN_US, Stats
-from lin_core.trace_store import ROW_BYTES, TraceFilter, TraceStore
-from lin_core.types import ChecksumModel, Direction, EventKind, LinEvent
+from bm_core.stats import MIN_SPAN_US, Stats
+from bm_core.trace_store import ROW_BYTES, TraceFilter, TraceStore
+from bm_core.types import ChecksumModel, Direction, EventKind, LinEvent
 
 
 def frame(t: int, fid: int = 0x10, data: bytes = b"\x01\x02", **kw: object) -> LinEvent:

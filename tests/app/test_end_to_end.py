@@ -4,11 +4,11 @@ import time
 
 import pytest
 
-from lin_app.registry import create_bus
-from lin_app.session import Session
-from lin_core.codec import decode
-from lin_core.ldf import LdfModel
-from lin_core.types import BusConfig, Direction, EventKind, Role
+from bm_app.registry import create_bus
+from bm_app.session import Session
+from bm_core.codec import decode
+from bm_core.ldf import LdfModel
+from bm_core.types import BusConfig, Direction, EventKind, Role
 
 
 def test_master_runs_the_ldf_schedule_and_trace_decodes(demo_model: LdfModel) -> None:

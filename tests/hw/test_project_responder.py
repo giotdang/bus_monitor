@@ -1,11 +1,11 @@
 """Task 1.9: a project file restores the responder's setup."""
 
-from lin_core.clock import FakeClock
-from lin_core.ldf import LdfModel
-from lin_core.project import ProjectConfig, apply_to_responder, responses_from_responder
-from lin_core.responder import SlaveResponder
-from lin_core.types import ChecksumModel, EventKind, Fault, LinEvent, Role
-from lin_hw.simulated import SimulatedBus
+from bm_core.clock import FakeClock
+from bm_core.ldf import LdfModel
+from bm_core.project import ProjectConfig, apply_to_responder, responses_from_responder
+from bm_core.responder import SlaveResponder
+from bm_core.types import ChecksumModel, EventKind, Fault, LinEvent, Role
+from bm_hw.simulated import SimulatedBus
 
 BASE = ProjectConfig(role=Role.MASTER, simulated_nodes=("SeatCtrl",))
 

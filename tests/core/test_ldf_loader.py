@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from lin_core.ldf import FrameKind, IssueSeverity, LdfModel, load_ldf
-from lin_core.types import ChecksumModel, LinVersion
+from bm_core.ldf import FrameKind, IssueSeverity, LdfModel, load_ldf
+from bm_core.types import ChecksumModel, LinVersion
 
 from .ldf_text import generated_ldf, write_ldf
 

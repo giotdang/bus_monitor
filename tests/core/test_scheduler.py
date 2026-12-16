@@ -5,9 +5,9 @@ import time
 
 import pytest
 
-from lin_core.clock import FakeClock, MonotonicClock
-from lin_core.ldf import ScheduleDef, Slot
-from lin_core.scheduler import JitterStats, Scheduler, SlotInfo, periodic_table
+from bm_core.clock import FakeClock, MonotonicClock
+from bm_core.ldf import ScheduleDef, Slot
+from bm_core.scheduler import JitterStats, Scheduler, SlotInfo, periodic_table
 
 TABLE_A = ScheduleDef("A", (Slot(0x10, 10, "F10"), Slot(0x20, 5, "F20"), Slot(0x11, 15, "F11")))
 TABLE_B = ScheduleDef("B", (Slot(0x30, 20, "F30"),))

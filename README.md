@@ -8,12 +8,12 @@ Mã nguồn được phát triển theo từng giai đoạn; xem các pull reque
 
 | Package | Vai trò |
 | --- | --- |
-| `lin_core` | Lõi thuần Python: kiểu dữ liệu, giao thức LIN, LDF, codec, scheduler. Không import Qt hay ctypes. |
-| `lin_hw` | Các backend `LinBus`: mô phỏng, phát lại log, Vector XL (VN1611). |
-| `lin_app` | Điều phối (`Session`, `EventDispatcher`), không phụ thuộc Qt. |
-| `lin_gui` | Giao diện PySide6. |
+| `bm_core` | Lõi thuần Python: kiểu dữ liệu, giao thức LIN, LDF, codec, scheduler. Không import Qt hay ctypes. |
+| `bm_hw` | Các backend `LinBus`: mô phỏng, phát lại log, Vector XL (VN1611). |
+| `bm_app` | Điều phối (`Session`, `EventDispatcher`), không phụ thuộc Qt. |
+| `bm_gui` | Giao diện PySide6. |
 
-Hướng phụ thuộc `lin_gui → lin_app → lin_hw → lin_core` được kiểm tra bằng import-linter.
+Hướng phụ thuộc `bm_gui → bm_app → bm_hw → bm_core` được kiểm tra bằng import-linter.
 
 `samples/demo_lin22.ldf` là LDF mẫu tự viết (giả định), dùng cho phát triển và test cho đến khi có LDF thật.
 

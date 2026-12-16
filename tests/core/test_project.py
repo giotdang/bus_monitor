@@ -8,7 +8,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from lin_core.project import (
+from bm_core.project import (
     SCHEMA_VERSION,
     FilterConfig,
     LogConfig,
@@ -20,7 +20,7 @@ from lin_core.project import (
     save_project,
     to_dict,
 )
-from lin_core.types import ChecksumModel, Direction, EventKind, Fault, LinVersion, Role
+from bm_core.types import ChecksumModel, Direction, EventKind, Fault, LinVersion, Role
 
 FULL = ProjectConfig(
     backend="vector",
@@ -128,7 +128,7 @@ def test_failed_replace_leaves_no_temp_file(
     def broken_replace(src: object, dst: object) -> None:
         raise OSError("disk went away")
 
-    monkeypatch.setattr("lin_core.project.os.replace", broken_replace)
+    monkeypatch.setattr("bm_core.project.os.replace", broken_replace)
     with pytest.raises(OSError, match="disk went away"):
         save_project(path, ProjectConfig(channel="after"))
     monkeypatch.undo()

@@ -4,7 +4,7 @@ import dataclasses
 
 import pytest
 
-from lin_core.types import (
+from bm_core.types import (
     BusConfig,
     EventKind,
     LinEvent,

@@ -2,8 +2,8 @@
 
 import pytest
 
-from lin_core.bus import BusError, BusState, LinBus
-from lin_core.types import BusConfig, Role
+from bm_core.bus import BusError, BusState, LinBus
+from bm_core.types import BusConfig, Role
 
 from .conftest import BusFactory
 

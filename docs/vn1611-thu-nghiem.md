@@ -35,14 +35,14 @@ Gồm: mở/đóng kênh, header trên bus trống cho `NO_RESPONSE`, và đo ji
 ## Bước 3: dùng giao diện
 
 ```
-.venv\Scripts\lin-monitor
+.venv\Scripts\bus-monitor
 ```
 
 Bấm **Connect…**, **Scan hardware**, chọn kênh VN1611, vai trò, baud, chọn file LDF, bấm Connect rồi Start.
 
 ## Những điều chưa kiểm chứng được (cần xem kết quả thật)
 
-Prototype các hàm `xlLin*` (SetChannelParams, SetDLC, SetChecksum, SetSlave, SwitchSlave, SendRequest, WakeUp) được viết theo tài liệu Vector nhưng chưa đối chiếu được với `vxlapi.h`. Nếu một hàm báo lỗi hoặc treo, đó là nơi cần sửa trước tiên (file `src/lin_hw/vector/xlapi.py`).
+Prototype các hàm `xlLin*` (SetChannelParams, SetDLC, SetChecksum, SetSlave, SwitchSlave, SendRequest, WakeUp) được viết theo tài liệu Vector nhưng chưa đối chiếu được với `vxlapi.h`. Nếu một hàm báo lỗi hoặc treo, đó là nơi cần sửa trước tiên (file `src/bm_hw/vector/xlapi.py`).
 
 | Điều cần kiểm chứng | Giả định hiện tại |
 | --- | --- |

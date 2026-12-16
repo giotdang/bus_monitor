@@ -4,12 +4,12 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from lin_app.connection import ConnectionRequest, open_session
-from lin_app.registry import ScanResult
-from lin_core.bus import ChannelInfo
-from lin_core.types import LinVersion, Role
-from lin_gui.connect_dialog import ConnectDialog
-from lin_gui.main_window import MainWindow
+from bm_app.connection import ConnectionRequest, open_session
+from bm_app.registry import ScanResult
+from bm_core.bus import ChannelInfo
+from bm_core.types import LinVersion, Role
+from bm_gui.connect_dialog import ConnectDialog
+from bm_gui.main_window import MainWindow
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
@@ -68,7 +68,7 @@ def test_in_use_channel_cannot_be_connected(qapp: QApplication) -> None:
 
 
 def test_dialog_restores_saved_settings(qapp: QApplication) -> None:
-    from lin_app.settings import ConnectSettings
+    from bm_app.settings import ConnectSettings
 
     vector = ChannelInfo("vector", "1", "VN1611 Ch1")
     saved = ConnectSettings("vector", "1", Role.SLAVE, 10400, LinVersion.V2_0, str(SAMPLE))
@@ -84,7 +84,7 @@ def test_dialog_restores_saved_settings(qapp: QApplication) -> None:
 
 
 def test_saved_role_is_kept_when_switching_channels(qapp: QApplication) -> None:
-    from lin_app.settings import ConnectSettings
+    from bm_app.settings import ConnectSettings
 
     other = ChannelInfo("vector", "2", "VN1611 Ch2")
     dialog = ConnectDialog(scan_on_open=False, settings=ConnectSettings(role=Role.SLAVE))
@@ -110,10 +110,10 @@ def test_connected_channel_is_marked_and_selectable(qapp: QApplication) -> None:
 
 
 def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QApplication) -> None:
-    from lin_app.session import Session
-    from lin_core.types import BusConfig
-    from lin_hw.vector import VectorXlBus
-    from lin_hw.vector.fake import FakeXlApi
+    from bm_app.session import Session
+    from bm_core.types import BusConfig
+    from bm_hw.vector import VectorXlBus
+    from bm_hw.vector.fake import FakeXlApi
 
     api = FakeXlApi()
     window = MainWindow()
@@ -138,10 +138,10 @@ def test_disconnect_releases_the_vector_channel_and_reconnect_works(qapp: QAppli
 
 
 def test_bus_failure_stops_the_run_and_disconnect_releases(qapp: QApplication) -> None:
-    from lin_app.session import Session
-    from lin_core.types import BusConfig
-    from lin_hw.vector import VectorXlBus
-    from lin_hw.vector.fake import FakeXlApi
+    from bm_app.session import Session
+    from bm_core.types import BusConfig
+    from bm_hw.vector import VectorXlBus
+    from bm_hw.vector.fake import FakeXlApi
 
     api = FakeXlApi()
     window = MainWindow()

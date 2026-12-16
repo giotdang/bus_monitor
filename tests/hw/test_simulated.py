@@ -2,11 +2,11 @@
 
 import pytest
 
-from lin_core.bus import BusError
-from lin_core.clock import FakeClock
-from lin_core.ldf import LdfModel
-from lin_core.protocol import checksum
-from lin_core.types import (
+from bm_core.bus import BusError
+from bm_core.clock import FakeClock
+from bm_core.ldf import LdfModel
+from bm_core.protocol import checksum
+from bm_core.types import (
     BusConfig,
     ChecksumModel,
     Direction,
@@ -16,7 +16,7 @@ from lin_core.types import (
     LinVersion,
     Role,
 )
-from lin_hw.simulated import GO_TO_SLEEP, SimulatedBus, VirtualSlave
+from bm_hw.simulated import GO_TO_SLEEP, SimulatedBus, VirtualSlave
 
 
 def running(bus: SimulatedBus, role: Role = Role.MASTER) -> SimulatedBus:

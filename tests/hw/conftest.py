@@ -3,10 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from lin_core.bus import LinBus
-from lin_core.clock import FakeClock
-from lin_core.ldf import LdfModel, load_ldf
-from lin_hw.simulated import SimulatedBus
+from bm_core.bus import LinBus
+from bm_core.clock import FakeClock
+from bm_core.ldf import LdfModel, load_ldf
+from bm_hw.simulated import SimulatedBus
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 

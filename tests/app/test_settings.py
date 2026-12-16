@@ -3,15 +3,15 @@
 import json
 from pathlib import Path
 
-from lin_app.connection import ConnectionRequest, settings_from_request
-from lin_app.settings import (
+from bm_app.connection import ConnectionRequest, settings_from_request
+from bm_app.settings import (
     ConnectSettings,
     load_connect_settings,
     save_connect_settings,
     settings_path,
 )
-from lin_core.bus import ChannelInfo
-from lin_core.types import LinVersion, Role
+from bm_core.bus import ChannelInfo
+from bm_core.types import LinVersion, Role
 
 
 def test_defaults_without_a_file() -> None:

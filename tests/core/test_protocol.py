@@ -4,7 +4,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from lin_core.protocol import (
+from bm_core.protocol import (
     checksum,
     checksum_model_for,
     frame_id_from_pid,
@@ -12,7 +12,7 @@ from lin_core.protocol import (
     pid,
     verify_checksum,
 )
-from lin_core.types import ChecksumModel, LinVersion
+from bm_core.types import ChecksumModel, LinVersion
 
 frame_ids = st.integers(min_value=0, max_value=0x3F)
 payloads = st.binary(min_size=1, max_size=8)

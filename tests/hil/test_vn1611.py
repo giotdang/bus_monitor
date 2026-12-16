@@ -4,11 +4,11 @@ import time
 
 import pytest
 
-from lin_app.registry import create_bus_for
-from lin_core.bus import ChannelInfo
-from lin_core.clock import MonotonicClock
-from lin_core.scheduler import Scheduler, periodic_table
-from lin_core.types import BusConfig, EventKind, LinVersion, Role
+from bm_app.registry import create_bus_for
+from bm_core.bus import ChannelInfo
+from bm_core.clock import MonotonicClock
+from bm_core.scheduler import Scheduler, periodic_table
+from bm_core.types import BusConfig, EventKind, LinVersion, Role
 
 pytestmark = pytest.mark.hil
 
