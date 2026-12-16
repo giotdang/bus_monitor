@@ -68,7 +68,7 @@ class StatsDock(QWidget):
 
     def set_runtime(self, runtime: NetworkRuntime | None) -> None:
         self._runtime = runtime
-        self._monitor.set_ldf(runtime.ldf if runtime is not None else None)
+        self._monitor.set_database(runtime.database if runtime is not None else None)
         self.refresh()
 
     def on_events(self, events: list[BusEvent]) -> None:
@@ -76,6 +76,8 @@ class StatsDock(QWidget):
         runtime = self._runtime
         if runtime is None:
             return
+        if self._monitor.database is not runtime.database:  # the files were reloaded
+            self._monitor.set_database(runtime.database)
         self._monitor.update(
             [e for e in events if isinstance(e, LinEvent) and e.network == runtime.id]
         )

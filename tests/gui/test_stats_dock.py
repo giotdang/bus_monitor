@@ -61,3 +61,30 @@ def test_trace_clear_also_clears_statistics(qapp: QApplication) -> None:
     assert window.stats_dock._table.rowCount() == 0
     assert window.stats_dock._total.text() == "0"
     window.close()
+
+
+def test_reload_reaches_signals_and_fixed_mode(qapp: QApplication, tmp_path: Path) -> None:
+    import re
+
+    renamed = tmp_path / "renamed.ldf"
+    renamed.write_text(
+        re.sub(r"\bLight_Lux\b", "Lux_B", SAMPLE.read_text(encoding="utf-8")), encoding="utf-8"
+    )
+    window = MainWindow()
+    measurement = open_measurement(
+        ConnectionRequest(SIM, Role.MASTER, 19200, LinVersion.V2_2, SAMPLE)
+    )
+    window.set_measurement(measurement)
+    measurement.set_network_databases(1, (str(renamed),))
+    events = [good(0x30, 10_000, bytes([5, 0, 0]))]
+    measurement.trace.extend(events)
+    window.events_drained.emit(events)
+    names = [
+        window.stats_dock._table.item(r, 1).text()  # type: ignore[union-attr]
+        for r in range(window.stats_dock._table.rowCount())
+    ]
+    assert "Lux_B" in names
+    assert "Light_Lux" not in names
+    fixed = window.trace_dock._fixed
+    assert fixed.top_signals(0)[0].name == "Lux_B"
+    window.close()

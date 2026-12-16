@@ -9,9 +9,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from bm_core.codec import decode
-from bm_core.ldf.model import LdfModel
-from bm_core.types import EventKind, LinEvent
+from bm_core.db import FrameKey, SignalDatabase, key_of
+from bm_core.types import BusEvent, CanEvent, CanEventKind, EventKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,40 +24,47 @@ class SignalValue:
 
 
 class SignalMonitor:
-    def __init__(self, ldf: LdfModel | None = None) -> None:
-        self._ldf = ldf
-        self._values: dict[str, SignalValue] = {}
+    def __init__(self, db: SignalDatabase | None = None) -> None:
+        self._db = db
+        self._values: dict[tuple[str, str], SignalValue] = {}  # (frame, signal)
 
-    def set_ldf(self, ldf: LdfModel | None) -> None:
-        self._ldf = ldf
+    @property
+    def database(self) -> SignalDatabase | None:
+        return self._db
+
+    def set_database(self, db: SignalDatabase | None) -> None:
+        self._db = db
         self.clear()
 
     def clear(self) -> None:
         self._values.clear()
 
-    def update(self, events: Iterable[LinEvent]) -> int:
-        """Apply events; returns how many signals were refreshed."""
-        ldf = self._ldf
-        if ldf is None:
+    def update(self, events: Iterable[BusEvent]) -> int:
+        """Apply events of one network; returns how many signals were refreshed."""
+        db = self._db
+        if db is None:
             return 0
-        last: dict[int, LinEvent] = {}
+        last: dict[FrameKey, BusEvent] = {}
         for event in events:
-            if event.kind is EventKind.FRAME and event.frame_id in ldf.frames:
-                last[event.frame_id] = event  # type: ignore[index]
+            key = key_of(event)
+            if key is not None and _is_good_frame(event):
+                last[key] = event
         refreshed = 0
-        for frame_id, event in last.items():
-            frame = ldf.frames[frame_id]
-            for signal in decode(frame, event.data):
+        for key, event in last.items():
+            info = db.frame(key)
+            if info is None:
+                continue
+            for signal in db.decode(key, event.data):
                 raw = (
                     signal.raw.hex(" ").upper()
                     if isinstance(signal.raw, bytes)
                     else f"0x{signal.raw:02X}"
                 )
-                old = self._values.get(signal.name)
+                old = self._values.get((info.name, signal.name))
                 changed = old is None or old.raw != raw
-                self._values[signal.name] = SignalValue(
+                self._values[(info.name, signal.name)] = SignalValue(
                     signal.name,
-                    frame.name,
+                    info.name,
                     signal.display,
                     raw,
                     event.t_us,
@@ -70,3 +76,9 @@ class SignalMonitor:
     def values(self) -> list[SignalValue]:
         """Sorted by frame, then signal name."""
         return sorted(self._values.values(), key=lambda v: (v.frame, v.name))
+
+
+def _is_good_frame(event: BusEvent) -> bool:
+    if isinstance(event, CanEvent):
+        return event.kind is CanEventKind.FRAME and not event.remote
+    return event.kind is EventKind.FRAME

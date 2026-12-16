@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 from bm_app.measurement import Measurement
 from bm_app.trace_presenter import FixedTable
-from bm_core.ldf.model import LdfModel
+from bm_core.db import SignalDatabase
 from bm_core.trace_store import TraceStore
 from bm_core.types import BusEvent, LinEvent
 from bm_gui.trace_models import HTML_ROLE, FixedModel, ScrollModel
@@ -75,7 +75,7 @@ class TraceDock(QWidget):
         super().__init__(parent)
         self._measurement: Measurement | None = None
         self._fixed_table = FixedTable()
-        self._scroll = ScrollModel(TraceStore(1), None, self)  # placeholder until connected
+        self._scroll = ScrollModel(TraceStore(1), {}, self)  # placeholder until connected
         self._fixed = FixedModel(self._fixed_table, None, self)
 
         # ----- toolbar
@@ -156,10 +156,9 @@ class TraceDock(QWidget):
     def set_measurement(self, measurement: Measurement | None) -> None:
         self._measurement = measurement
         self._fixed_table.clear()
-        ldf = _first_ldf(measurement)
         if measurement is not None:
-            self._scroll.set_store(measurement.trace, ldf)
-        self._fixed.set_ldf(ldf)
+            self._scroll.set_store(measurement.trace, measurement.databases())
+        self._fixed.set_database(_fixed_database(measurement))
         self._apply_filter()
         self._update_count()
 
@@ -167,6 +166,9 @@ class TraceDock(QWidget):
         """Connected to ``MainWindow.events_drained``."""
         if self._measurement is None:
             return
+        db = _fixed_database(self._measurement)
+        if db is not self._fixed.database:  # the files were reloaded
+            self._fixed.set_database(db)
         added = self._scroll.refresh()
         touched = self._fixed_table.update(e for e in events if isinstance(e, LinEvent))
         self._fixed.refresh(touched)
@@ -179,7 +181,7 @@ class TraceDock(QWidget):
         if self._measurement is not None:
             self._measurement.clear()
         self._fixed_table.clear()
-        self._scroll.set_store(self._scroll._store, self._scroll._ldf)
+        self._scroll.set_store(self._scroll._store, self._scroll._databases)
         self._fixed.rebuild()
         self._update_count()
 
@@ -226,10 +228,10 @@ def _mono(font: QFont) -> QFont:
     return font
 
 
-def _first_ldf(measurement: Measurement | None) -> LdfModel | None:
-    """Decoding uses the LDF of the first LIN network until Trace shows several (phase 4)."""
+def _fixed_database(measurement: Measurement | None) -> SignalDatabase | None:
+    """Fixed mode shows the first LIN network until it groups by network (phase 4)."""
     if measurement is None:
         return None
     for runtime in measurement.lin_runtimes():
-        return runtime.ldf
+        return runtime.database
     return None

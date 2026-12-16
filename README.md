@@ -25,6 +25,8 @@ Cần Python 3.12 (64-bit). Các file wheel nằm trong thư mục `packages\` (
 2. Chép cả thư mục dự án, gồm `packages\`, sang máy đích rồi chạy `setup.bat`: script tạo `.venv`, cài thư viện từ wheel (`--no-index`) và cài chính dự án.
 3. Chạy chương trình bằng `run.bat`.
 
+**Khi cập nhật lên bản có giai đoạn 2 trở đi:** app cần thêm `cantools` và `python-can` (cùng `wrapt`, `crccheck`, `textparser`, `argparse_addons`). Chạy lại `download_packages.bat` trên máy có internet, chép `packages\` mới sang, rồi chạy `setup.bat` (dùng `/recreate` nếu cài lỗi).
+
 `setup.bat` nhận `/dev` (cài thêm pytest, ruff, mypy...), `/recreate` (xóa `.venv` cũ) và `/nopause`. Phiên bản thư viện được ghim trong `requirements.txt`, `requirements-dev.txt` và `requirements-build.txt`; tạo lại bằng `uv pip compile` (lệnh nằm ở dòng đầu mỗi file) sau khi đổi `pyproject.toml`.
 
 ## Phát triển
