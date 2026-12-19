@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
-from bm_core.codec import DecodedSignal, decode
-from bm_core.db.base import DatabaseIssue, DatabaseLoadError, FrameInfo, FrameKey, IssueLevel
+from bm_core.codec import DecodedSignal, Value, decode, encode
+from bm_core.db.base import (
+    DatabaseIssue,
+    DatabaseLoadError,
+    FrameInfo,
+    FrameKey,
+    IssueLevel,
+    format_key,
+)
 from bm_core.ldf.loader import load_ldf
 from bm_core.ldf.model import LdfModel
 from bm_core.network import BusKind
@@ -56,6 +63,14 @@ class LdfDatabase:
         if key.extended or key.frame_id not in self._model.frames:
             return []
         return decode(self._model.frames[key.frame_id], data)
+
+    def encode(
+        self, key: FrameKey, values: Mapping[str, Value], base: bytes | None = None
+    ) -> bytes:
+        """Payload of the frame with ``values`` applied; see ``SignalDatabase.encode``."""
+        if key.extended or key.frame_id not in self._model.frames:
+            raise KeyError(f"no LIN frame {format_key(key)} in {self.source}")
+        return encode(self._model.frames[key.frame_id], values, base)
 
     def frames(self) -> Iterable[FrameInfo]:
         return self._info.values()

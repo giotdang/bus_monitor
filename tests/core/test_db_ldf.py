@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from bm_core.codec import decode
+from bm_core.codec import decode, encode
 from bm_core.db import DatabaseLoadError, FrameKey, LdfDatabase, SignalDatabase, key_of
 from bm_core.trace_store import TraceStore
 from bm_core.types import CanEvent, CanEventKind, EventKind, LinEvent
@@ -63,3 +63,17 @@ def test_ldf_load_error_names_file(tmp_path: Path) -> None:
         LdfDatabase.load(str(bad))
     assert info.value.issue.source == str(bad)
     assert "bad.ldf" in str(info.value.issue)
+
+
+def test_encode_lin_frame_updates_one_signal(db: LdfDatabase) -> None:
+    frame = db.model().frames[0x30]
+    base = db.encode(FrameKey(0x30), {})
+    assert len(base) == frame.length
+    name = frame.signals[0].signal.name
+    data = db.encode(FrameKey(0x30), {name: 7}, base=base)
+    assert data == encode(frame, {name: 7}, base)
+
+
+def test_encode_unknown_lin_frame_raises(db: LdfDatabase) -> None:
+    with pytest.raises(KeyError):
+        db.encode(FrameKey(0x3E), {})

@@ -128,3 +128,43 @@ def test_nan_float_signal_keeps_the_other_signals() -> None:
     names = {s.name: s for s in db.decode(FrameKey(0x10), data)}
     assert names["Cnt"].raw == 7
     assert "Val" in names
+
+
+# ------------------------------------------------------------ encode (phase 5)
+
+
+def test_encode_sets_one_signal_and_keeps_the_rest(db: DbcDatabase) -> None:
+    first = db.encode(FrameKey(0x1A0), {"Speed": 100.0})
+    assert len(first) == 8
+    data = db.encode(FrameKey(0x1A0), {"Temp": 20.0}, base=first)
+    sig = by_name(db, FrameKey(0x1A0), data)
+    assert sig["Speed"].physical == 100.0  # type: ignore[attr-defined]
+    assert sig["Temp"].physical == 20.0  # type: ignore[attr-defined]
+
+
+def test_encode_accepts_a_logical_value(db: DbcDatabase) -> None:
+    data = db.encode(FrameKey(0x1A0), {"DoorState": "Open"})
+    sig = by_name(db, FrameKey(0x1A0), data)
+    assert sig["DoorState"].raw == 1  # type: ignore[attr-defined]
+
+
+def test_encode_rejects_an_unknown_signal(db: DbcDatabase) -> None:
+    with pytest.raises(KeyError, match="BodyStatus"):
+        db.encode(FrameKey(0x1A0), {"Nope": 1})
+
+
+def test_encode_rejects_an_out_of_range_value(db: DbcDatabase) -> None:
+    with pytest.raises(ValueError, match="BodyStatus"):
+        db.encode(FrameKey(0x1A0), {"Speed": 1e6})
+
+
+def test_encode_fd_frame_keeps_its_length(db: DbcDatabase) -> None:
+    data = db.encode(FrameKey(0x300), {"Big": 5})
+    assert len(data) == 64
+    sig = by_name(db, FrameKey(0x300), data)
+    assert sig["Big"].physical == 5  # type: ignore[attr-defined]
+
+
+def test_encode_unknown_frame_raises(db: DbcDatabase) -> None:
+    with pytest.raises(KeyError):
+        db.encode(FrameKey(0x7FE), {})

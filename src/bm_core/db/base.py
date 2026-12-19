@@ -6,13 +6,13 @@ events, stored trace rows and Fixed-mode rows alike.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import PurePath
 from typing import NamedTuple, Protocol, runtime_checkable
 
-from bm_core.codec import DecodedSignal
+from bm_core.codec import DecodedSignal, Value
 from bm_core.network import BusKind
 from bm_core.trace_store import Row
 from bm_core.types import BusEvent, CanEvent
@@ -84,5 +84,9 @@ class SignalDatabase(Protocol):
     def frame(self, key: FrameKey) -> FrameInfo | None: ...
 
     def decode(self, key: FrameKey, data: bytes) -> list[DecodedSignal]: ...
+
+    def encode(
+        self, key: FrameKey, values: Mapping[str, Value], base: bytes | None = None
+    ) -> bytes: ...
 
     def frames(self) -> Iterable[FrameInfo]: ...

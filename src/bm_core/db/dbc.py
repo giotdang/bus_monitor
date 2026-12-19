@@ -7,14 +7,21 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import cantools
 from cantools.database.can import Database, Message
 
-from bm_core.codec import DecodedSignal
-from bm_core.db.base import DatabaseIssue, DatabaseLoadError, FrameInfo, FrameKey, IssueLevel
+from bm_core.codec import DecodedSignal, Value
+from bm_core.db.base import (
+    DatabaseIssue,
+    DatabaseLoadError,
+    FrameInfo,
+    FrameKey,
+    IssueLevel,
+    format_key,
+)
 from bm_core.network import BusKind
 
 _LINE = re.compile(r"\bline (\d+)")
@@ -91,6 +98,39 @@ class DbcDatabase:
             except Exception:
                 pass
         return []  # an odd frame on the bus must not break the display
+
+    def encode(
+        self, key: FrameKey, values: Mapping[str, Value], base: bytes | None = None
+    ) -> bytes:
+        """Payload of the frame with ``values`` applied; see ``SignalDatabase.encode``.
+
+        Signals left out keep what ``base`` holds (zeros when ``base`` is None). For a
+        multiplexed frame only the signals of the multiplexer value in ``base`` can be set.
+        """
+        msg = self._messages.get(key)
+        if msg is None:
+            raise KeyError(f"no frame {format_key(key)} in {self.source}")
+        payload = bytes(msg.length) if base is None else bytes(base).ljust(msg.length, b"\x00")
+        current = msg.decode(
+            payload[: msg.length],
+            decode_choices=False,
+            scaling=True,
+            allow_truncated=True,
+            allow_excess=True,
+        )
+        assert isinstance(current, dict)
+        unknown = [name for name in values if name not in current]
+        if unknown:
+            raise KeyError(f"frame {msg.name} has no signal(s): {', '.join(sorted(unknown))}")
+        merged: dict[str, Any] = {**current, **values}
+        try:
+            return bytes(msg.encode(merged, **_encode_options()))
+        except Exception as exc:  # cantools: out of range, wrong type, bad multiplexer
+            raise ValueError(f"{msg.name}: {exc}") from exc
+
+
+def _encode_options() -> dict[str, Any]:
+    return {"scaling": True, "padding": True, "strict": True}
 
 
 def _decode(msg: Message, data: bytes) -> list[DecodedSignal]:

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePath
 
-from bm_core.codec import DecodedSignal
+from bm_core.codec import DecodedSignal, Value
 from bm_core.db.base import (
     DatabaseIssue,
     DatabaseLoadError,
@@ -63,6 +63,14 @@ class MergedDatabase:
     def decode(self, key: FrameKey, data: bytes) -> list[DecodedSignal]:
         part = self._owner.get(key)
         return [] if part is None else part.decode(key, data)
+
+    def encode(
+        self, key: FrameKey, values: Mapping[str, Value], base: bytes | None = None
+    ) -> bytes:
+        part = self._owner.get(key)
+        if part is None:
+            raise KeyError(f"no frame {format_key(key)} in {self.source or 'the databases'}")
+        return part.encode(key, values, base)
 
     def frames(self) -> Iterable[FrameInfo]:
         for key, part in self._owner.items():
