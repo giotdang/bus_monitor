@@ -173,6 +173,47 @@ Chạy được với backend ảo.
 3. Bấm **Clear** ở `LIN only`: mọi Trace cùng trống, bộ đếm ở Signals & statistics về 0.
 4. **Save**, đóng app, mở lại: cửa sổ `LIN only` và bộ lọc của nó được mở lại.
 
+## Giai đoạn 5 (dock CAN Send)
+
+Bàn thử: VN1610 CAN 1 nối VN1611 CAN (hai network CAN trong cùng một cấu hình). Gắn
+`samples/demo_body.dbc` cho cả hai network để cả hai cùng decode được.
+
+### AT-02: gửi theo chu kỳ 10 ms giữa hai network
+
+1. Network setup: hai network CAN 500 000 bit/s, mỗi cái một channel, cả hai Active, cùng
+   gắn `demo_body.dbc`. Trên network A bấm **Send frames…** để mở dock *CAN Send*.
+2. Trong dock, **Add row**, gõ `BodyStatus` vào cột *Name*: ID tự điền `0x1A0`, *Len* thành 8.
+   Chọn dòng đó, bảng signal bên dưới hiện `Speed`, `Temp`, `DoorState`; đặt `Speed` = 100.
+3. Đặt *Cycle (ms)* = 10 rồi **Start** (F9). Tích ô *On* của dòng.
+4. Kỳ vọng: Trace của network A hiện `Tx`, network B hiện `Rx`, cùng tên `BodyStatus` và
+   `Speed = 100 km/h`. *Signals & statistics* của B đếm khoảng 100 frame/giây.
+5. Bấm nút **Send** của dòng khi *Cycle* = 0: đúng một frame đi ra, hiện ở cả hai Trace.
+
+### AT-03: CAN FD 500k/2M, frame 64 byte có BRS
+
+1. Cùng bàn thử, đổi cả hai network sang **CAN FD**, data bitrate 2 000 000.
+2. Dòng gửi theo `FdFrame` (`0x300`): cột *FD* bật được, *Len* = 64, bật thêm *BRS*.
+3. **Start**, tích *On* với chu kỳ 10 ms.
+4. Kỳ vọng: bên nhận thấy đủ 64 byte, cột FD và BRS trong Trace đều bật, signal `Big` decode đúng.
+
+### Sửa data khi đang gửi theo chu kỳ (CTX-06)
+
+1. Khi dòng 10 ms đang chạy, sửa một byte trong cột *Data* (hoặc một giá trị trong bảng signal).
+2. Kỳ vọng: bên nhận thấy giá trị mới ngay ở lần gửi kế tiếp, không có khoảng dừng và chu kỳ
+   không bị dời (khoảng cách giữa các frame vẫn 10 ms).
+
+### Listen only và Stop
+
+1. Đặt network A thành **Listen only** trong Network setup: dock *CAN Send* xám hết và có dòng
+   giải thích.
+2. Bỏ Listen only, Start lại, bật một dòng chu kỳ rồi **Stop** (F10): frame ngừng ngay, ô tích
+   *On* vẫn còn để lưu vào file; Start lại thì dòng gửi tiếp.
+
+### Chạy không cần giao diện
+
+`uv run python tools/run_config.py <file.bmcfg>` gửi các dòng `can_send` đã lưu trong file
+(`--list` in ra channel id). Dùng khi muốn kiểm tra nhanh phần gửi mà không mở app.
+
 ## Những điều chưa kiểm chứng được (cần xem kết quả thật)
 
 Prototype các hàm `xlLin*` (SetChannelParams, SetDLC, SetChecksum, SetSlave, SwitchSlave, SendRequest, WakeUp) được viết theo tài liệu Vector nhưng chưa đối chiếu được với `vxlapi.h`. Nếu một hàm báo lỗi hoặc treo, đó là nơi cần sửa trước tiên (file `src/bm_hw/vector/xlapi.py`).
@@ -191,3 +232,4 @@ Prototype các hàm `xlLin*` (SetChannelParams, SetDLC, SetChecksum, SetSlave, S
 | CAN: CANoe giữ kênh với bitrate khác | python-can báo lỗi cấu hình khi mở; app đóng cổng và vẫn báo "in use" |
 | CAN: đồng hồ | Mỗi lần Start đồng bộ lại `xlGetSyncTime` với giờ PC (dự phòng `xlGetChannelTime`) |
 | Go-to-sleep của Master | Chưa cài (báo lỗi rõ ràng), cần thử trên thiết bị |
+| CAN: xác nhận frame app gửi (Tx) | `receive_own_messages=True` của python-can; chưa đối chiếu trên VN1610 |
