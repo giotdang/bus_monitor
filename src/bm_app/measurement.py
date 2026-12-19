@@ -423,11 +423,11 @@ class Measurement:
         with self._lock:
             if self._state is MeasurementState.RUNNING:
                 raise NetworkSetupError("Stop the measurement to change the networks")
-            if config is not None:
-                self.config = config
-            issues = validate_networks(self.config.networks)
-            if issues:
+            wanted = self.config if config is None else config
+            issues = validate_networks(wanted.networks)
+            if issues:  # a refused configuration leaves the old one in place
                 raise NetworkSetupError("\n".join(i.message for i in issues))
+            self.config = wanted
             self._drop_runtimes()
             failed: dict[int, str] = {}
             warnings: dict[int, str] = {}

@@ -79,10 +79,10 @@ def test_add_periodic_table_and_select_it(qapp: QApplication) -> None:
     assert dock._slots.rowCount() == 1
 
 
-def test_not_connected_message(qapp: QApplication) -> None:
+def test_no_network_message(qapp: QApplication) -> None:
     dock = SchedulerDock()
     assert dock.selected_table() is None
-    assert "Not connected" in dock._hint.text()
+    assert "No network selected" in dock._hint.text()
 
 
 def test_scheduler_dock_lists_only_lin_networks_and_switches_runtime(qapp: QApplication) -> None:

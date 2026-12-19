@@ -112,3 +112,23 @@ def test_stop_all_stops_sending_on_the_thread() -> None:
     assert len(rec.sent) == count
     assert not sender.running
     assert threading.active_count() >= 1
+
+
+def test_step_records_why_a_row_was_switched_off() -> None:
+    from bm_core.can.bus import SendRejected
+
+    clock = FakeClock()
+
+    def send(_tx: CanTx) -> None:
+        raise SendRejected("listen-only, sending is off")
+
+    sender = CyclicSender(send, clock)
+    handle = sender.add(CanTx(0x1A0, bytes(8)), 10)
+    assert sender.error(handle) is None
+    sender.step()
+    assert sender.enabled(handle) is False
+    error = sender.error(handle)
+    assert isinstance(error, SendRejected)
+    assert "listen-only" in str(error)
+    sender.set_enabled(handle, True)
+    assert sender.error(handle) is None  # switching the row on again clears it

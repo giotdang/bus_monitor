@@ -23,9 +23,15 @@ def vector_factory(api: object) -> object:
     return lambda net, ldf: VectorXlBus(api, ldf=ldf)  # type: ignore[arg-type]
 
 
-def test_window_has_four_docks_and_canoe_toolbar(qapp: QApplication) -> None:
+def test_window_has_five_docks_and_canoe_toolbar(qapp: QApplication) -> None:
     window = MainWindow(sim_workspace())
-    assert set(window.docks) == {"Trace", "Scheduler", "Responder", "Signals & statistics"}
+    assert set(window.docks) == {
+        "Trace",
+        "Scheduler",
+        "Responder",
+        "CAN Send",
+        "Signals & statistics",
+    }
     texts = [a.text() for a in window.findChildren(type(window.start_action))]
     assert "Network setup…" in texts
     assert not any("Connect" in t for t in texts)
@@ -316,3 +322,15 @@ def test_escape_in_a_text_box_does_not_stop(qapp: QApplication) -> None:
     QTest.keyClick(window.trace_dock.scroll_view, Qt.Key.Key_Escape)
     assert not window._running()  # Esc elsewhere still stops
     window.close()
+
+
+def test_no_connect_wording_left(qapp: QApplication) -> None:
+    """Phase 4 removed Connect/Disconnect: the docks must not still talk about it."""
+    source = Path(__file__).resolve().parents[2] / "src" / "bm_gui"
+    offenders = [
+        f.name
+        for f in source.rglob("*.py")
+        if "Not connected" in f.read_text(encoding="utf-8")
+        or "connect again" in f.read_text(encoding="utf-8")
+    ]
+    assert offenders == []

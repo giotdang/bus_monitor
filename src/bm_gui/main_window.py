@@ -47,6 +47,7 @@ from bm_app.settings import load_recent
 from bm_app.workspace import CONFIG_SUFFIX, Workspace
 from bm_core.config import ConfigError, MeasurementConfig, TraceWindowConfig
 from bm_core.types import BusEvent
+from bm_gui.can_send_dock import CanSendDock
 from bm_gui.network_setup import NetworkSetupDialog
 from bm_gui.responder_dock import ResponderDock
 from bm_gui.scheduler_dock import SchedulerDock
@@ -55,7 +56,7 @@ from bm_gui.status_bar import NetworkStatusBar
 from bm_gui.trace_dock import TraceDock
 
 DRAIN_INTERVAL_MS = 50
-DOCK_TITLES = ("Trace", "Scheduler", "Responder", "Signals && statistics")
+DOCK_TITLES = ("Trace", "Scheduler", "Responder", "CAN Send", "Signals && statistics")
 FILE_FILTER = f"Bus Monitor configuration (*{CONFIG_SUFFIX})"
 OPEN_FILTER = f"{FILE_FILTER};;LIN Monitor project, version 1 (*.json *.lmproj);;All files (*)"
 
@@ -109,6 +110,9 @@ class MainWindow(QMainWindow):
         self.responder_dock = ResponderDock(self)
         self.docks["Responder"].setWidget(self.responder_dock)
         self.measurement_changed.connect(self.responder_dock.set_measurement)
+        self.can_send_dock = CanSendDock(self)
+        self.docks["CAN Send"].setWidget(self.can_send_dock)
+        self.measurement_changed.connect(self.can_send_dock.set_measurement)
         self.stats_dock = StatsDock(self)
         self.docks["Signals & statistics"].setWidget(self.stats_dock)
         self.events_drained.connect(self.stats_dock.on_events)
@@ -174,12 +178,16 @@ class MainWindow(QMainWindow):
         measurement_menu.addAction(self.stop_action)
 
     def _layout_docks(self) -> None:
-        """Trace and Scheduler on top, Responder and Signals & statistics below."""
-        trace, sched, resp, stats = (self.docks[t.replace("&&", "&")] for t in DOCK_TITLES)
+        """Trace and Scheduler on top, Responder (with CAN Send) and statistics below."""
+        trace, sched, resp, can_send, stats = (
+            self.docks[t.replace("&&", "&")] for t in DOCK_TITLES
+        )
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, trace)
         self.splitDockWidget(trace, resp, Qt.Orientation.Vertical)
         self.splitDockWidget(trace, sched, Qt.Orientation.Horizontal)
         self.splitDockWidget(resp, stats, Qt.Orientation.Horizontal)
+        self.tabifyDockWidget(resp, can_send)  # CAN Send shares the Responder's place
+        resp.raise_()
         self.resizeDocks([trace, sched], [840, 440], Qt.Orientation.Horizontal)
         self.resizeDocks([resp, stats], [840, 440], Qt.Orientation.Horizontal)
         self.resizeDocks([trace, resp], [440, 300], Qt.Orientation.Vertical)
@@ -236,7 +244,7 @@ class MainWindow(QMainWindow):
     ) -> TraceDock:
         """Another Trace on the same trace memory with its own filter (TR-17, TR-18)."""
         dock = _ClosableDock(title, self)
-        dock.setObjectName(f"Trace {len(self._extra_docks) + 2}")
+        dock.setObjectName(self._next_trace_object_name())
         trace = TraceDock(dock)
         dock.setWidget(trace)
         self._wire_trace(trace)
@@ -248,6 +256,14 @@ class MainWindow(QMainWindow):
         dock.show()
         dock.raise_()
         return trace
+
+    def _next_trace_object_name(self) -> str:
+        """A name no other dock uses, so a saved layout never mixes two Trace windows up."""
+        taken = {d.objectName() for d in self.findChildren(QDockWidget)}
+        number = 2
+        while f"Trace {number}" in taken:
+            number += 1
+        return f"Trace {number}"
 
     def _remove_trace(self, dock: QDockWidget, trace: TraceDock) -> None:
         if trace in self.trace_docks:
@@ -290,6 +306,7 @@ class MainWindow(QMainWindow):
         except NetworkSetupError as exc:  # e.g. two networks on one channel
             self._warn("Network setup", str(exc))
         self._measurement = measurement
+        self.can_send_dock.set_config(self.workspace.config.can_send)
         self._close_extra_traces()
         for cfg in self.workspace.config.traces:
             self.new_trace_window(cfg.title, set(cfg.networks), cfg.text, cfg.errors_only)
@@ -316,6 +333,7 @@ class MainWindow(QMainWindow):
             self._critical("Start", str(exc))
             return
         self._timer.start()
+        self.can_send_dock.rebind()  # Start built new runtimes: cyclic rows follow them
         for dock in self.trace_docks:  # Start cleared the trace: Fixed rows start over too
             dock.reset_view()
         self.stats_dock.clear()
@@ -342,6 +360,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self._warn("Stop", str(exc))
         self.drain()
+        self.can_send_dock.refresh()  # Send buttons off, ticks kept for the next Start
         self._update_state()
 
     def _report_text(self, report: ConnectReport) -> str:
@@ -378,6 +397,7 @@ class MainWindow(QMainWindow):
         dialog = NetworkSetupDialog(
             self.workspace.config, running=self._running(), scan=self._scan, parent=self
         )
+        dialog.open_can_send.connect(self.show_can_send)
         if dialog.exec() == NetworkSetupDialog.DialogCode.Accepted:
             self.apply_config(dialog.result_config(), reload=dialog.reloaded)
 
@@ -390,6 +410,7 @@ class MainWindow(QMainWindow):
         if config == old and not reload:
             return
         self.workspace.replace_config(config)
+        self.can_send_dock.set_config(config.can_send)
         m = self._measurement
         if m is None:
             return
@@ -412,9 +433,18 @@ class MainWindow(QMainWindow):
             self.measurement_changed.emit(m)
             self._update_state()
 
+    def show_can_send(self, network_id: int) -> None:
+        """Bring the CAN Send dock forward with ``network_id`` picked (from Network setup)."""
+        dock = self.docks["CAN Send"]
+        dock.show()
+        dock.raise_()
+        index = self.can_send_dock.picker.combo.findData(network_id)
+        if index >= 0:
+            self.can_send_dock.picker.combo.setCurrentIndex(index)
+
     def _capture(self) -> None:
         if self._measurement is not None:
-            self.workspace.capture(self._measurement)
+            self.workspace.capture(self._measurement, self.can_send_dock.config_rows())
         traces = self._trace_configs()
         if traces != self.workspace.config.traces:
             self.workspace.replace_config(dataclasses.replace(self.workspace.config, traces=traces))

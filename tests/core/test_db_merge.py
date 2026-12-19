@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from bm_core.db import FrameKey, IssueLevel, LdfDatabase
 from bm_core.db.merge import MergedDatabase, load_network_database
 from bm_core.network import BusKind, CanParams, ChannelRef, LinParams, NetworkDef
@@ -101,3 +103,18 @@ def test_wrong_file_type_is_an_error_issue(tmp_path: Path) -> None:
     assert [i.level for i in merged.issues] == [IssueLevel.ERROR]
     assert "demo_lin22.ldf" in str(merged.issues[0])
     assert len(merged.parts) == 1
+
+
+def test_encode_goes_to_the_file_that_owns_the_frame(tmp_path: Path) -> None:
+    a = dbc(tmp_path, "a.dbc", msg(0x1A0, "First", "SA"))
+    b = dbc(tmp_path, "b.dbc", msg(0x1A1, "Other", "SB"))
+    merged = load_network_database(can_net(a, b))
+    data = merged.encode(FrameKey(0x1A1), {"SB": 9})
+    assert [s.name for s in merged.decode(FrameKey(0x1A1), data)] == ["SB"]
+    assert merged.decode(FrameKey(0x1A1), data)[0].raw == 9
+
+
+def test_encode_unknown_frame_raises_key_error(tmp_path: Path) -> None:
+    merged = load_network_database(can_net(dbc(tmp_path, "a.dbc", msg(0x1A0, "First"))))
+    with pytest.raises(KeyError):
+        merged.encode(FrameKey(0x200), {})

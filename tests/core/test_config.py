@@ -166,3 +166,19 @@ def test_not_json_is_a_config_error(tmp_path: Path) -> None:
     path.write_text("{", encoding="utf-8")
     with pytest.raises(ConfigError, match="not valid JSON"):
         load_config(path)
+
+
+def test_brs_without_fd_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "bad.bmcfg"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "networks": [{"id": 1, "name": "CAN1", "kind": "CAN"}],
+                "can_send": {"1": [{"can_id": 16, "brs": True, "data": "0011"}]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="brs"):
+        load_config(path)

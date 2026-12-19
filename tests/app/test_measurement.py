@@ -808,3 +808,18 @@ def test_offset_taken_at_bus_start(demo_model: LdfModel) -> None:
         assert m.runtime(nid).offset_us == (started_at[nid] - t0) // 1000
     assert m.runtime(1).offset_us < m.runtime(2).offset_us
     m.disconnect()
+
+
+def test_prepare_keeps_the_old_config_when_validation_fails(demo_model: LdfModel) -> None:
+    same = ChannelRef("simulated", "virtual-1")
+    good = MeasurementConfig(networks=(lin_net(1),))
+    m, _factory = canoe(demo_model, lin_net(1))
+    m.config = good
+    m.prepare()
+    clash = MeasurementConfig(
+        networks=(lin_net(1, channel=same), lin_net(2, channel=same)),
+    )
+    with pytest.raises(NetworkSetupError):
+        m.prepare(clash)
+    assert m.config == good
+    m.disconnect()
