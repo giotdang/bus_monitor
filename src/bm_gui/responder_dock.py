@@ -99,7 +99,7 @@ class ResponderDock(QWidget):
         self._remove_button = QPushButton("Remove")
         self._enable_all = QCheckBox("Answer enabled")
         self._enable_all.setVisible(False)
-        self._hint = QLabel("Not connected.")
+        self._hint = QLabel("No network selected.")
         self._hint.setWordWrap(True)
 
         left = QVBoxLayout()
@@ -169,7 +169,7 @@ class ResponderDock(QWidget):
         ):
             widget.setEnabled(on)
         self._nodes.setEnabled(on and self._runtime is not None and self._runtime.ldf is not None)
-        self._hint.setText("" if on else "Not connected.")
+        self._hint.setText("" if on else "No network selected.")
 
     def _fill_nodes(self) -> None:
         self._busy = True

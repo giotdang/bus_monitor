@@ -244,7 +244,7 @@ class MainWindow(QMainWindow):
     ) -> TraceDock:
         """Another Trace on the same trace memory with its own filter (TR-17, TR-18)."""
         dock = _ClosableDock(title, self)
-        dock.setObjectName(f"Trace {len(self._extra_docks) + 2}")
+        dock.setObjectName(self._next_trace_object_name())
         trace = TraceDock(dock)
         dock.setWidget(trace)
         self._wire_trace(trace)
@@ -256,6 +256,14 @@ class MainWindow(QMainWindow):
         dock.show()
         dock.raise_()
         return trace
+
+    def _next_trace_object_name(self) -> str:
+        """A name no other dock uses, so a saved layout never mixes two Trace windows up."""
+        taken = {d.objectName() for d in self.findChildren(QDockWidget)}
+        number = 2
+        while f"Trace {number}" in taken:
+            number += 1
+        return f"Trace {number}"
 
     def _remove_trace(self, dock: QDockWidget, trace: TraceDock) -> None:
         if trace in self.trace_docks:

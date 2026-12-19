@@ -322,3 +322,15 @@ def test_escape_in_a_text_box_does_not_stop(qapp: QApplication) -> None:
     QTest.keyClick(window.trace_dock.scroll_view, Qt.Key.Key_Escape)
     assert not window._running()  # Esc elsewhere still stops
     window.close()
+
+
+def test_no_connect_wording_left(qapp: QApplication) -> None:
+    """Phase 4 removed Connect/Disconnect: the docks must not still talk about it."""
+    source = Path(__file__).resolve().parents[2] / "src" / "bm_gui"
+    offenders = [
+        f.name
+        for f in source.rglob("*.py")
+        if "Not connected" in f.read_text(encoding="utf-8")
+        or "connect again" in f.read_text(encoding="utf-8")
+    ]
+    assert offenders == []

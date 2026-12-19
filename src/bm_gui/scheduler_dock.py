@@ -202,7 +202,7 @@ class SchedulerDock(QWidget):
         self._stop.setEnabled(running)
         self._send_once.setEnabled(can)
         if runtime is None:
-            self._hint.setText("Not connected.")
+            self._hint.setText("No network selected.")
         elif _role(runtime) is not Role.MASTER:
             self._hint.setText("The schedule runs only in the Master role.")
         elif not can:

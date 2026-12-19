@@ -100,3 +100,15 @@ def test_ring_wrap_does_not_reset_extra_traces(qapp: QApplication) -> None:
     assert window.trace_dock.scroll_view.model().rowCount() == 500
     assert extra.scroll_view.model().rowCount() == 250
     window.close()
+
+
+def test_extra_trace_object_names_are_unique(qapp: QApplication) -> None:
+    window = MainWindow(sim_workspace())
+    for title in ("Seat", "Body", "Diag"):
+        window.new_trace_window(title, None)
+    names = [d.objectName() for d in window._extra_docks]
+    window._extra_docks[1].close()
+    window.new_trace_window("More", None)
+    names = [d.objectName() for d in window._extra_docks]
+    window.close()
+    assert len(set(names)) == len(names), names
