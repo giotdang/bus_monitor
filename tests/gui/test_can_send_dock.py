@@ -138,20 +138,22 @@ def test_signals_table_shows_and_edits(qapp: QApplication) -> None:
     assert any("100" in text for text in shown)
 
 
-def test_cyclic_row_switched_off_by_sender_is_shown(qapp: QApplication) -> None:
-    measurement = can_measurement()
-    row = CanSendRow(can_id=0x1A0, data=bytes(8), cycle_ms=10, enabled=True)
-    dock = make(measurement, (row,))
-    table = dock.current_table()
-    assert table is not None
-    runtime = measurement.runtime(next(iter(measurement.networks)))
-    assert runtime.cyclic is not None
-    runtime.cyclic.set_enabled(runtime.cyclic.handles()[0], False)
-    dock.refresh()
+def test_cyclic_row_rejected_by_the_bus_is_shown(qapp: QApplication) -> None:
+    """A row the bus refuses loses its tick and says why (Review Focus 5)."""
+    measurement = can_measurement(can_network(2, listen_only=True), start=True)
+    dock = CanSendDock()
+    dock.set_config({2: (CanSendRow(can_id=0x1A0, data=bytes(8), cycle_ms=10, enabled=True),)})
+    dock.set_measurement(measurement)
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and "listen-only" not in dock.hint.text():
+        dock._poll()
+        time.sleep(0.01)
     item = dock.table.item(0, dock.COL_ON)
+    hint = dock.hint.text()
     measurement.disconnect()
     assert item is not None
     assert item.checkState() is Qt.CheckState.Unchecked
+    assert "listen-only" in hint
 
 
 def test_rows_are_kept_per_network(qapp: QApplication) -> None:
@@ -181,3 +183,46 @@ def test_enable_needs_a_cycle(qapp: QApplication) -> None:
     measurement.disconnect()
     assert rows[0].enabled is False
     assert "cycle" in hint
+
+
+def test_fd_data_accepts_64_bytes(qapp: QApplication) -> None:
+    measurement = can_measurement(can_network(2, fd=True, data_bitrate=2_000_000))
+    dock = make(measurement, (CanSendRow(can_id=0x300, fd=True, data=bytes(8)),))
+    set_cell(dock, 0, dock.COL_DATA, " ".join(["AA"] * 64))
+    rows = dock.config_rows()[2]
+    length = cell(dock, 0, dock.COL_LEN)
+    measurement.disconnect()
+    assert len(rows[0].data) == 64
+    assert length == "64"
+
+
+def test_data_cell_refuses_an_invalid_fd_length(qapp: QApplication) -> None:
+    measurement = can_measurement(can_network(2, fd=True, data_bitrate=2_000_000))
+    dock = make(measurement, (CanSendRow(can_id=0x300, fd=True, data=bytes(8)),))
+    set_cell(dock, 0, dock.COL_DATA, " ".join(["AA"] * 9))
+    hint = dock.hint.text()
+    rows = dock.config_rows()[2]
+    measurement.disconnect()
+    assert len(rows[0].data) == 8
+    assert "length" in hint.lower()
+
+
+def test_id_cell_reads_hex_without_a_prefix(qapp: QApplication) -> None:
+    measurement = can_measurement()
+    dock = make(measurement, (ROW,))
+    set_cell(dock, 0, dock.COL_ID, "500")
+    rows = dock.config_rows()[next(iter(measurement.networks))]
+    measurement.disconnect()
+    assert rows[0].can_id == 0x500
+
+
+def test_fd_can_be_unticked_on_a_classic_network(qapp: QApplication) -> None:
+    measurement = can_measurement()
+    dock = make(measurement, (CanSendRow(can_id=0x300, fd=True, data=bytes(8)),))
+    item = dock.table.item(0, dock.COL_FD)
+    assert item is not None
+    assert item.flags() & Qt.ItemFlag.ItemIsUserCheckable  # an FD row can always go classic
+    item.setCheckState(Qt.CheckState.Unchecked)
+    rows = dock.config_rows()[next(iter(measurement.networks))]
+    measurement.disconnect()
+    assert rows[0].fd is False

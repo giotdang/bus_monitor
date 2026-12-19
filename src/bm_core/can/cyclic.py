@@ -29,6 +29,7 @@ class _Row:
     enabled: bool
     deadline: float = 0.0
     stats: JitterStats = field(default_factory=JitterStats)
+    error: Exception | None = None  # why the row was switched off, for the dock
 
 
 class CyclicSender:
@@ -69,12 +70,19 @@ class CyclicSender:
             row = self._rows[handle]
             if on and not row.enabled:
                 row.deadline = self._clock.now()  # a new grid starts now
+                row.error = None
             row.enabled = on
         self._wake.set()
 
     def enabled(self, handle: int) -> bool:
         with self._lock:
             return self._rows[handle].enabled
+
+    def error(self, handle: int) -> Exception | None:
+        """Why the row was switched off by a failed send, or None."""
+        with self._lock:
+            row = self._rows.get(handle)
+            return None if row is None else row.error
 
     def remove(self, handle: int) -> None:
         with self._lock:
@@ -120,6 +128,7 @@ class CyclicSender:
         except Exception as exc:
             with self._lock:
                 row.enabled = False
+                row.error = exc
             if self._on_error is not None:
                 self._on_error(handle, exc)
             return None
@@ -152,7 +161,7 @@ class CyclicSender:
         self.stop()
         with self._lock:
             for row in self._rows.values():
-                row.enabled = False
+                row.enabled = False  # not a failure: the table keeps its own ticks
 
     def _loop(self) -> None:
         while not self._stop.is_set():

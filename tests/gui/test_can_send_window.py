@@ -61,3 +61,36 @@ def test_open_can_send_selects_the_network(qapp: QApplication) -> None:
     assert window.can_send_dock.picker.combo.currentData() == 3
     assert window.docks["CAN Send"].isVisibleTo(window)
     window.close()
+
+
+def test_stop_then_start_keeps_the_rows_sending(qapp: QApplication) -> None:
+    import time
+
+    from PySide6.QtCore import Qt
+
+    window = MainWindow(workspace(can_network(2)))
+    dock = window.can_send_dock
+    dock.add_row()
+    item = dock.table.item(0, dock.COL_ID)
+    assert item is not None
+    item.setText("0x1A0")
+    cycle = dock.table.item(0, dock.COL_CYCLE)
+    assert cycle is not None
+    cycle.setText("10")
+    window.start_measurement()
+    on = dock.table.item(0, dock.COL_ON)
+    assert on is not None
+    on.setCheckState(Qt.CheckState.Checked)
+    window.stop_measurement()
+    dock._poll()
+    assert dock.config_rows()[2][0].enabled is True  # Stop must not clear the tick
+    window.start_measurement()
+    got = []
+    deadline = time.monotonic() + 3
+    assert window.measurement is not None
+    while not got and time.monotonic() < deadline:
+        got = [e for e in window.measurement.drain() if getattr(e, "can_id", None) == 0x1A0]
+        time.sleep(0.01)
+    window.stop_measurement()
+    window.close()
+    assert got, "no frame after Stop then Start"

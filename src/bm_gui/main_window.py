@@ -333,6 +333,7 @@ class MainWindow(QMainWindow):
             self._critical("Start", str(exc))
             return
         self._timer.start()
+        self.can_send_dock.rebind()  # Start built new runtimes: cyclic rows follow them
         for dock in self.trace_docks:  # Start cleared the trace: Fixed rows start over too
             dock.reset_view()
         self.stats_dock.clear()
@@ -359,6 +360,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self._warn("Stop", str(exc))
         self.drain()
+        self.can_send_dock.refresh()  # Send buttons off, ticks kept for the next Start
         self._update_state()
 
     def _report_text(self, report: ConnectReport) -> str:

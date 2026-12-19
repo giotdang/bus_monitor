@@ -213,15 +213,15 @@ def test_config_rows_round_trip() -> None:
     assert CanSendTable(rows).config_rows() == rows
 
 
-def test_sync_from_sender_reports_a_row_the_sender_switched_off() -> None:
-    measurement, runtime = prepared(can_net())
+def test_sync_from_sender_ignores_a_row_switched_off_without_an_error() -> None:
+    """Only a failed send takes a tick away; Stop and the like leave the table alone."""
+    measurement, runtime = running(can_net())
     table = CanSendTable((CanSendRow(can_id=0x1A0, data=bytes(8), cycle_ms=10, enabled=True),))
     table.bind(runtime)
     assert runtime.cyclic is not None
     runtime.cyclic.set_enabled(runtime.cyclic.handles()[0], False)
-    assert table.sync_from_sender() is True
-    assert table.rows[0].enabled is False
     assert table.sync_from_sender() is False
+    assert table.rows[0].enabled is True
     measurement.disconnect()
 
 
@@ -257,3 +257,37 @@ def test_decode_key_matches_the_frame(tmp_path: Path) -> None:
     measurement.disconnect()
     assert info is not None
     assert info.key == FrameKey(0x1A0)
+
+
+def test_stop_does_not_untick_rows() -> None:
+    """Stop switches every row off in the sender (MEA-03); the table keeps the ticks."""
+    net = can_net()
+    measurement, runtime = running(net)
+    table = CanSendTable((CanSendRow(can_id=0x1A0, data=bytes(8), cycle_ms=10, enabled=True),))
+    table.bind(runtime)
+    assert wait_for(measurement, 0x1A0)
+    measurement.stop()
+    assert table.sync_from_sender() is False
+    assert table.rows[0].enabled is True
+    measurement.start()
+    table.bind(measurement.runtime(net.id))
+    got = wait_for(measurement, 0x1A0)
+    measurement.disconnect()
+    assert got
+
+
+def test_cyclic_rejection_sets_the_row_error() -> None:
+    measurement, runtime = running(can_net(listen_only=True))
+    table = CanSendTable((CanSendRow(can_id=0x1A0, data=bytes(8), cycle_ms=10, enabled=True),))
+    table.bind(runtime)
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and not table.errors():
+        table.sync_from_sender()
+        time.sleep(0.01)
+    errors = table.errors()
+    enabled = table.rows[0].enabled
+    state = runtime.state
+    measurement.disconnect()
+    assert enabled is False
+    assert "listen-only" in errors[0]
+    assert state.name == "RUNNING"

@@ -164,21 +164,25 @@ class CanSendTable:
         state.error = ""
 
     def sync_from_sender(self) -> bool:
-        """Take over rows the sender switched off after a failed send; True when any did."""
+        """Take over rows the sender switched off after a failed send; True when any did.
+
+        Stop also switches every row off in the sender (MEA-03), so only a row with a
+        recorded error counts: the ticks themselves are the table's, and Start sends again.
+        """
         cyclic = self._cyclic()
-        if cyclic is None:
+        runtime = self._runtime
+        if cyclic is None or runtime is None or runtime.state is not NetworkState.RUNNING:
             return False
         changed = False
         for state in self._states:
             if state.handle is None or not state.row.enabled:
                 continue
-            try:
-                on = cyclic.enabled(state.handle)
-            except KeyError:
+            error = cyclic.error(state.handle)
+            if error is None or cyclic.enabled(state.handle):
                 continue
-            if not on:
-                state.row = dataclasses.replace(state.row, enabled=False)
-                changed = True
+            state.row = dataclasses.replace(state.row, enabled=False)
+            state.error = str(error)
+            changed = True
         return changed
 
     # ------------------------------------------------------------ signals

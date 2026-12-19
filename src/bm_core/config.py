@@ -304,6 +304,8 @@ def _send_row(reader: JsonReader) -> CanSendRow:
         data = bytes.fromhex(text)
     except ValueError:
         raise ConfigError(f"{reader.path}.data: not hex bytes: {text!r}") from None
+    if reader.get("brs", bool, False) and not fd:
+        raise ConfigError(f"{reader.path}.brs: bit rate switch needs a CAN FD frame")
     if (fd and len(data) not in CAN_FD_LENGTHS) or (not fd and len(data) > 8):
         raise ConfigError(f"{reader.path}.data: {len(data)} bytes is not a valid length")
     cycle = reader.get("cycle_ms", int, 0)

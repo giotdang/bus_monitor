@@ -26,8 +26,9 @@ from bm_app.can_send import CanSendTable, SendRowError
 from bm_app.measurement import Measurement, MeasurementState, NetworkRuntime, NetworkState
 from bm_core.config import CanSendRow
 from bm_core.network import BusKind, CanParams
+from bm_core.types import CAN_FD_LENGTHS, MAX_CAN_DATA_LENGTH
 from bm_gui.network_picker import NetworkPicker
-from bm_gui.responder_dock import parse_hex_bytes, parse_value
+from bm_gui.responder_dock import parse_value
 
 REFRESH_MS = 200
 _COLUMNS = ("", "On", "Name", "ID", "Ext", "FD", "BRS", "Len", "Data", "Cycle (ms)")
@@ -106,7 +107,16 @@ class CanSendDock(QWidget):
         """Replace every row from a configuration (Open, or Network setup changed)."""
         for table in self._tables.values():
             table.bind(None)
-        self._tables = {nid: CanSendTable(rows) for nid, rows in can_send.items()}
+        self._tables = {}
+        refused: list[str] = []
+        for nid, rows in can_send.items():
+            try:
+                self._tables[nid] = CanSendTable(rows)
+            except SendRowError as exc:  # a hand-edited file, or one from a later version
+                self._tables[nid] = CanSendTable()
+                refused.append(f"network {nid}: {exc}")
+        if refused:
+            self._fail("CAN Send rows dropped — " + "; ".join(refused))
         self._bind_all()
         self.refresh()
 
@@ -138,6 +148,11 @@ class CanSendDock(QWidget):
 
     def _on_network_changed(self, runtime: object) -> None:
         self._runtime = runtime if isinstance(runtime, NetworkRuntime) else None
+        self.refresh()
+
+    def rebind(self) -> None:
+        """Point every table at the current runtimes again (after Start or Stop)."""
+        self._bind_all()
         self.refresh()
 
     def _bind_all(self) -> None:
@@ -229,7 +244,7 @@ class CanSendDock(QWidget):
         self.table.setItem(index, self.COL_ID, QTableWidgetItem(f"0x{row.can_id:X}"))
         for column, value, editable in (
             (self.COL_EXT, row.extended, True),
-            (self.COL_FD, row.fd, fd_ok),
+            (self.COL_FD, row.fd, fd_ok or row.fd),
             (self.COL_BRS, row.brs, fd_ok and row.fd),
         ):
             item = QTableWidgetItem("")
@@ -275,7 +290,8 @@ class CanSendDock(QWidget):
             elif column == self.COL_BRS:
                 table.replace(index, dataclasses.replace(row, brs=_checked(item)))
             elif column == self.COL_DATA:
-                table.replace(index, dataclasses.replace(row, data=parse_hex_bytes(item.text())))
+                data = _parse_can_data(item.text(), fd=row.fd)
+                table.replace(index, dataclasses.replace(row, data=data))
             elif column == self.COL_CYCLE:
                 table.replace(index, dataclasses.replace(row, cycle_ms=_parse_cycle(item.text())))
             else:
@@ -376,7 +392,7 @@ class CanSendDock(QWidget):
 
     def _poll(self) -> None:
         """Pick up rows the cyclic sender switched off, and Start/Stop of the measurement."""
-        changed = any(table.sync_from_sender() for table in self._tables.values())
+        changed = any([table.sync_from_sender() for table in self._tables.values()])
         state = None if self._measurement is None else self._measurement.state
         if changed or state is not self._shown_state:
             self._shown_state = state
@@ -388,11 +404,29 @@ def _checked(item: QTableWidgetItem) -> bool:
 
 
 def _parse_id(text: str) -> int:
-    value = text.strip().lower().removesuffix("x")
+    """CAN ids are hex here, with or without 0x (the column shows them as 0x…)."""
+    value = text.strip().lower().removeprefix("0x")
     try:
-        return int(value, 16) if value.startswith("0x") else int(value, 0)
+        return int(value, 16)
     except ValueError:
-        raise ValueError(f"not a CAN id: {text!r}") from None
+        raise ValueError(f"not a hex CAN id: {text!r}") from None
+
+
+def _parse_can_data(text: str, *, fd: bool) -> bytes:
+    """Hex bytes of a CAN payload: 0..8 bytes, or an FD length (CTX-07)."""
+    try:
+        data = bytes.fromhex(text.replace(",", " ").strip())
+    except ValueError:
+        raise ValueError(f"not hex bytes: {text!r}") from None
+    if fd:
+        if len(data) not in CAN_FD_LENGTHS:
+            raise ValueError(
+                f"CAN FD length must be one of {', '.join(str(n) for n in CAN_FD_LENGTHS)}, "
+                f"got {len(data)}"
+            )
+    elif len(data) > MAX_CAN_DATA_LENGTH:
+        raise ValueError(f"classic CAN data is at most 8 bytes, got {len(data)}")
+    return data
 
 
 def _parse_cycle(text: str) -> int:
