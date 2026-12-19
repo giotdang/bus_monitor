@@ -194,3 +194,24 @@ def test_duplicate_id_warning_shown(qapp: QApplication, tmp_path: Path) -> None:
     files = can.child(1)
     assert any("⚠" in files.child(i).text(0) for i in range(files.childCount()))
     d.close()
+
+
+# ------------------------------------------------------- Send frames (phase 5)
+
+
+def test_can_network_has_a_send_frames_button(qapp: QApplication) -> None:
+    d = dialog(body(), seat())
+    d.select_node(1)
+    assert d.send_frames_button.isVisible() or d.send_frames_button.isVisibleTo(d)
+    d.select_node(2)
+    assert not d.send_frames_button.isVisibleTo(d)
+
+
+def test_send_frames_button_emits_the_network_id(qapp: QApplication) -> None:
+    d = dialog(body())
+    seen: list[int] = []
+    d.open_can_send.connect(seen.append)
+    d.select_node(1)
+    d.send_frames_button.click()
+    assert seen == [1]
+    assert d.result() == NetworkSetupDialog.DialogCode.Accepted

@@ -53,3 +53,11 @@ def test_open_fills_the_dock(qapp: QApplication, tmp_path: Path) -> None:
     assert item is not None
     assert item.text() == "0x111"
     window.close()
+
+
+def test_open_can_send_selects_the_network(qapp: QApplication) -> None:
+    window = MainWindow(workspace(can_network(2), can_network(3)))
+    window.show_can_send(3)
+    assert window.can_send_dock.picker.combo.currentData() == 3
+    assert window.docks["CAN Send"].isVisibleTo(window)
+    window.close()

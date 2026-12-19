@@ -387,6 +387,7 @@ class MainWindow(QMainWindow):
         dialog = NetworkSetupDialog(
             self.workspace.config, running=self._running(), scan=self._scan, parent=self
         )
+        dialog.open_can_send.connect(self.show_can_send)
         if dialog.exec() == NetworkSetupDialog.DialogCode.Accepted:
             self.apply_config(dialog.result_config(), reload=dialog.reloaded)
 
@@ -421,6 +422,15 @@ class MainWindow(QMainWindow):
                 self._warn("Network setup", str(exc))
             self.measurement_changed.emit(m)
             self._update_state()
+
+    def show_can_send(self, network_id: int) -> None:
+        """Bring the CAN Send dock forward with ``network_id`` picked (from Network setup)."""
+        dock = self.docks["CAN Send"]
+        dock.show()
+        dock.raise_()
+        index = self.can_send_dock.picker.combo.findData(network_id)
+        if index >= 0:
+            self.can_send_dock.picker.combo.setCurrentIndex(index)
 
     def _capture(self) -> None:
         if self._measurement is not None:

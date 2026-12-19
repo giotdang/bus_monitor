@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import PurePath
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -52,6 +52,9 @@ _FILE_FILTER = {BusKind.CAN: "CAN database (*.dbc)", BusKind.LIN: "LIN descripti
 
 
 class NetworkSetupDialog(QDialog):
+    #: the user asked for the CAN Send rows of this network (id); the dialog closes with OK
+    open_can_send = Signal(int)
+
     def __init__(
         self,
         config: MeasurementConfig,
@@ -183,14 +186,25 @@ class NetworkSetupDialog(QDialog):
         self.listen_only_check.toggled.connect(self._params_changed)
         self.params_error = QLabel("")
         self.params_error.setStyleSheet("color: #c0392b")
+        # CANoe's Interactive Generator lives in its own dock here (phase 5)
+        self.send_frames_button = QPushButton("Send frames…")
+        self.send_frames_button.setToolTip("Open the CAN Send dock for this network")
+        self.send_frames_button.clicked.connect(self._send_frames_clicked)
 
         layout = QVBoxLayout(page)
         layout.addLayout(form)
         layout.addWidget(self.lin_box)
         layout.addWidget(self.can_box)
         layout.addWidget(self.params_error)
+        layout.addWidget(self.send_frames_button)
         layout.addStretch(1)
         return page
+
+    def _send_frames_clicked(self) -> None:
+        part, nid, _ = self._current
+        if part == "network" and nid:
+            self.open_can_send.emit(nid)
+            self.accept()
 
     def _build_channel_page(self) -> QWidget:
         page = QWidget()
@@ -449,6 +463,7 @@ class NetworkSetupDialog(QDialog):
             self.data_bitrate_combo.setCurrentText(str(net.params.data_bitrate or 2_000_000))
             self.data_bitrate_combo.setEnabled(net.params.fd)
             self.listen_only_check.setChecked(net.params.listen_only)
+        self.send_frames_button.setVisible(not is_lin)
 
     def _fill_channels(self, nid: int) -> None:
         net = self._editor.network(nid)
