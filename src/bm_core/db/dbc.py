@@ -124,13 +124,23 @@ class DbcDatabase:
             raise KeyError(f"frame {msg.name} has no signal(s): {', '.join(sorted(unknown))}")
         merged: dict[str, Any] = {**current, **values}
         try:
-            return bytes(msg.encode(merged, **_encode_options()))
+            return _merge_untouched(msg, merged, payload[: msg.length])
         except Exception as exc:  # cantools: out of range, wrong type, bad multiplexer
             raise ValueError(f"{msg.name}: {exc}") from exc
 
 
-def _encode_options() -> dict[str, Any]:
-    return {"scaling": True, "padding": True, "strict": True}
+def _merge_untouched(msg: Message, values: dict[str, Any], base: bytes) -> bytes:
+    """Encode ``values``; bits no signal of the frame covers keep what ``base`` holds.
+
+    cantools either zeroes (padding False) or sets (padding True) the bits between
+    signals; the difference of the two is exactly that gap, so the user's own filler
+    bytes survive a signal edit.
+    """
+    options: dict[str, Any] = {"scaling": True, "strict": True}
+    zeros = bytes(msg.encode(values, padding=False, **options))
+    ones = bytes(msg.encode(values, padding=True, **options))
+    gap = bytes(a ^ b for a, b in zip(zeros, ones, strict=True))  # 1 where no signal sits
+    return bytes(d | (f & g) for d, f, g in zip(zeros, base, gap, strict=True))
 
 
 def _decode(msg: Message, data: bytes) -> list[DecodedSignal]:

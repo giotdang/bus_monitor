@@ -168,3 +168,11 @@ def test_encode_fd_frame_keeps_its_length(db: DbcDatabase) -> None:
 def test_encode_unknown_frame_raises(db: DbcDatabase) -> None:
     with pytest.raises(KeyError):
         db.encode(FrameKey(0x7FE), {})
+
+
+def test_encode_keeps_bytes_no_signal_covers(db: DbcDatabase) -> None:
+    """Hand-typed filler must survive a signal edit (the dock edits Data and signals)."""
+    data = db.encode(FrameKey(0x1A0), {"Speed": 100.0}, base=bytes(8))
+    assert data[4:] == bytes(4)
+    kept = db.encode(FrameKey(0x1A0), {"Speed": 100.0}, base=b"\xaa" * 8)
+    assert kept[4:] == b"\xaa" * 4
