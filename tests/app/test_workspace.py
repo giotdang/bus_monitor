@@ -14,7 +14,7 @@ from bm_app.settings import (
     save_connect_settings,
 )
 from bm_app.workspace import Workspace
-from bm_core.config import ConfigError, MeasurementConfig
+from bm_core.config import CanSendRow, ConfigError, MeasurementConfig
 from bm_core.network import BusKind, ChannelRef, LinParams, NetworkDef
 from bm_core.types import LinVersion, Role
 
@@ -143,3 +143,24 @@ def test_capture_takes_responder_rows_and_schedule() -> None:
     ws.mark_clean()
     ws.capture(m)  # nothing changed since
     assert not ws.dirty
+
+
+def test_capture_takes_can_send_rows() -> None:
+    config = MeasurementConfig(networks=(lin1(),))
+    ws = Workspace(config)
+    m = Measurement(config)
+    m.prepare()
+    rows = (CanSendRow(can_id=0x1A0, data=bytes(8), cycle_ms=10, enabled=True),)
+    ws.capture(m, {2: rows})
+    assert ws.config.can_send[2] == rows
+    assert ws.dirty
+
+
+def test_capture_without_can_send_keeps_the_rows() -> None:
+    rows = (CanSendRow(can_id=0x1A0, data=bytes(8)),)
+    config = MeasurementConfig(networks=(lin1(),), can_send={2: rows})
+    ws = Workspace(config)
+    m = Measurement(config)
+    m.prepare()
+    ws.capture(m)
+    assert ws.config.can_send[2] == rows

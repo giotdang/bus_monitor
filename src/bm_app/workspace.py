@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 from pathlib import Path
 
 from bm_app.measurement import Measurement
@@ -21,6 +22,7 @@ from bm_app.settings import (
     remember_config,
 )
 from bm_core.config import (
+    CanSendRow,
     ConfigError,
     LinNetworkState,
     MeasurementConfig,
@@ -115,10 +117,14 @@ class Workspace:
 
     # ------------------------------------------------------------ measurement
 
-    def capture(self, measurement: Measurement) -> None:
+    def capture(
+        self,
+        measurement: Measurement,
+        can_send: Mapping[int, tuple[CanSendRow, ...]] | None = None,
+    ) -> None:
         """Take what the user set up in the docks into the configuration (before saving
         or rebuilding): responder rows, simulated nodes and the schedule of each LIN
-        network. ``can_send`` stays as it is until the CAN Send dock exists (phase 5)."""
+        network, and the CAN Send rows the dock holds (``None`` keeps the saved ones)."""
         lin_state = dict(self.config.lin_state)
         for runtime in measurement.lin_runtimes():
             responder = runtime.responder
@@ -134,4 +140,7 @@ class Workspace:
             if old is None and state == LinNetworkState():
                 continue  # nothing set up: not a change worth saving
             lin_state[runtime.id] = state
-        self.replace_config(dataclasses.replace(self.config, lin_state=lin_state))
+        config = dataclasses.replace(self.config, lin_state=lin_state)
+        if can_send is not None:
+            config = dataclasses.replace(config, can_send=dict(can_send))
+        self.replace_config(config)

@@ -23,9 +23,15 @@ def vector_factory(api: object) -> object:
     return lambda net, ldf: VectorXlBus(api, ldf=ldf)  # type: ignore[arg-type]
 
 
-def test_window_has_four_docks_and_canoe_toolbar(qapp: QApplication) -> None:
+def test_window_has_five_docks_and_canoe_toolbar(qapp: QApplication) -> None:
     window = MainWindow(sim_workspace())
-    assert set(window.docks) == {"Trace", "Scheduler", "Responder", "Signals & statistics"}
+    assert set(window.docks) == {
+        "Trace",
+        "Scheduler",
+        "Responder",
+        "CAN Send",
+        "Signals & statistics",
+    }
     texts = [a.text() for a in window.findChildren(type(window.start_action))]
     assert "Network setup…" in texts
     assert not any("Connect" in t for t in texts)
