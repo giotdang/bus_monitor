@@ -28,7 +28,7 @@ def test_window_has_five_docks_and_canoe_toolbar(qapp: QApplication) -> None:
     assert set(window.docks) == {
         "Trace",
         "Scheduler",
-        "Responder",
+        "LIN Send",
         "CAN Send",
         "Signals & statistics",
     }
@@ -99,7 +99,7 @@ def test_stop_releases_channels_and_docks_stay_editable(qapp: QApplication) -> N
         assert api.port is None  # Stop releases the channel (CANoe-style)
         assert api.driver_refs == 0
     runtime = window.measurement.runtime(1)  # type: ignore[union-attr]
-    assert window.responder_dock._runtime is runtime
+    assert window.lin_send_dock._runtime is runtime
     assert runtime.responder is not None
     runtime.responder.set_raw(0x21, b"\x07")  # edited while stopped
     window.start_measurement()
@@ -334,3 +334,12 @@ def test_no_connect_wording_left(qapp: QApplication) -> None:
         or "connect again" in f.read_text(encoding="utf-8")
     ]
     assert offenders == []
+
+
+def test_lin_send_dock_is_named_like_can_send(qapp: QApplication) -> None:
+    window = MainWindow(sim_workspace())
+    assert "LIN Send" in window.docks
+    assert "Responder" not in window.docks
+    assert window.lin_send_dock is window.docks["LIN Send"].widget()
+    assert window.docks["LIN Send"].objectName() == "LIN Send"
+    window.close()

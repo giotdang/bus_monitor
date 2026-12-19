@@ -48,15 +48,15 @@ from bm_app.workspace import CONFIG_SUFFIX, Workspace
 from bm_core.config import ConfigError, MeasurementConfig, TraceWindowConfig
 from bm_core.types import BusEvent
 from bm_gui.can_send_dock import CanSendDock
+from bm_gui.lin_send_dock import LinSendDock
 from bm_gui.network_setup import NetworkSetupDialog
-from bm_gui.responder_dock import ResponderDock
 from bm_gui.scheduler_dock import SchedulerDock
 from bm_gui.stats_dock import StatsDock
 from bm_gui.status_bar import NetworkStatusBar
 from bm_gui.trace_dock import TraceDock
 
 DRAIN_INTERVAL_MS = 50
-DOCK_TITLES = ("Trace", "Scheduler", "Responder", "CAN Send", "Signals && statistics")
+DOCK_TITLES = ("Trace", "Scheduler", "LIN Send", "CAN Send", "Signals && statistics")
 FILE_FILTER = f"Bus Monitor configuration (*{CONFIG_SUFFIX})"
 OPEN_FILTER = f"{FILE_FILTER};;LIN Monitor project, version 1 (*.json *.lmproj);;All files (*)"
 
@@ -107,9 +107,9 @@ class MainWindow(QMainWindow):
         self.scheduler_dock = SchedulerDock(self)
         self.docks["Scheduler"].setWidget(self.scheduler_dock)
         self.measurement_changed.connect(self.scheduler_dock.set_measurement)
-        self.responder_dock = ResponderDock(self)
-        self.docks["Responder"].setWidget(self.responder_dock)
-        self.measurement_changed.connect(self.responder_dock.set_measurement)
+        self.lin_send_dock = LinSendDock(self)
+        self.docks["LIN Send"].setWidget(self.lin_send_dock)
+        self.measurement_changed.connect(self.lin_send_dock.set_measurement)
         self.can_send_dock = CanSendDock(self)
         self.docks["CAN Send"].setWidget(self.can_send_dock)
         self.measurement_changed.connect(self.can_send_dock.set_measurement)
@@ -178,19 +178,19 @@ class MainWindow(QMainWindow):
         measurement_menu.addAction(self.stop_action)
 
     def _layout_docks(self) -> None:
-        """Trace and Scheduler on top, Responder (with CAN Send) and statistics below."""
-        trace, sched, resp, can_send, stats = (
+        """Trace and Scheduler on top, LIN Send (with CAN Send) and statistics below."""
+        trace, sched, lin_send, can_send, stats = (
             self.docks[t.replace("&&", "&")] for t in DOCK_TITLES
         )
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, trace)
-        self.splitDockWidget(trace, resp, Qt.Orientation.Vertical)
+        self.splitDockWidget(trace, lin_send, Qt.Orientation.Vertical)
         self.splitDockWidget(trace, sched, Qt.Orientation.Horizontal)
-        self.splitDockWidget(resp, stats, Qt.Orientation.Horizontal)
-        self.tabifyDockWidget(resp, can_send)  # CAN Send shares the Responder's place
-        resp.raise_()
+        self.splitDockWidget(lin_send, stats, Qt.Orientation.Horizontal)
+        self.tabifyDockWidget(lin_send, can_send)  # the two send docks share one place
+        lin_send.raise_()
         self.resizeDocks([trace, sched], [840, 440], Qt.Orientation.Horizontal)
-        self.resizeDocks([resp, stats], [840, 440], Qt.Orientation.Horizontal)
-        self.resizeDocks([trace, resp], [440, 300], Qt.Orientation.Vertical)
+        self.resizeDocks([lin_send, stats], [840, 440], Qt.Orientation.Horizontal)
+        self.resizeDocks([trace, lin_send], [440, 300], Qt.Orientation.Vertical)
 
     # ------------------------------------------------------------ Trace windows
 
