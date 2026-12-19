@@ -48,7 +48,7 @@ Giai đoạn 1 thay phần lõi bên dưới (Session thành Measurement với m
 
 1. Mở app, **Connect…** → **Scan hardware**, chọn kênh LIN của VN1611, Role = Master, chọn file LDF, bấm Connect.
 2. **Start**. Schedule từ LDF chạy, Trace hiện frame, thanh trạng thái ghi `Running · Master · 19200 bit/s · <tên kênh>`.
-3. Trong **Responder**, bật trả lời cho một frame của slave. Frame đó xuất hiện trong Trace với data đã đặt.
+3. Trong **LIN Send** (trước đây tên là Responder), bật trả lời cho một frame của slave. Frame đó xuất hiện trong Trace với data đã đặt.
 4. **Stop**, rồi **Start** lại ngay. Chạy tiếp bình thường, không báo "In use".
 5. **Stop**, rồi **Disconnect**. Mở CANoe (hoặc Vector Hardware Config): CANoe phải dùng được channel LIN đó.
 6. Đóng CANoe, Connect lại trong app: phải được.
@@ -129,7 +129,7 @@ Giao diện mới chạy giống measurement của CANoe:
 
 - **Network setup…** mở cây `Networks > CAN Networks / LIN Networks > network > Channel, Databases`. Mỗi network có ô **Active**. Network Inactive không chạy.
 - **Start** (F9) chiếm và kích hoạt channel của mọi network Active. Network nào không mở được thì hiện trong một hộp thoại tổng hợp, các network khác vẫn chạy.
-- **Stop** (F10 hoặc Esc) dừng và **nhả mọi channel**. Trace giữ nguyên đến lần Start sau. Responder, Scheduler vẫn sửa được khi đã Stop, thay đổi áp dụng ở lần Start sau.
+- **Stop** (F10 hoặc Esc) dừng và **nhả mọi channel**. Trace giữ nguyên đến lần Start sau. LIN Send, Scheduler vẫn sửa được khi đã Stop, thay đổi áp dụng ở lần Start sau.
 - Thanh trạng thái có một nhãn cho mỗi network Active: chấm xám là đã dừng, xanh là đang chạy, đỏ là lỗi (di chuột vào để xem lý do).
 - **Open…**, **Save**, **Save as…** và **File → Recent** làm việc với file `.bmcfg`. Mở app thì nạp lại file gần nhất nhưng không tự Start.
 

@@ -1,4 +1,9 @@
-"""Responder dock: the responses this application gives on the bus (slave simulation, TX-02..07).
+"""LIN Send dock: the frames this application puts on a LIN bus (TX-02..07).
+
+It answers the headers of the nodes it simulates — the master's own frames when the
+app is the master, and any simulated slave — so editing a signal here is how a LIN
+frame is transmitted. Named to match the CAN Send dock; the responder underneath is
+still :class:`~bm_core.responder.SlaveResponder`.
 
 Works before the bus is opened (applied on Start) and while it runs.
 """
@@ -65,7 +70,7 @@ def parse_value(text: str) -> int | float | str:
         return text
 
 
-class ResponderDock(QWidget):
+class LinSendDock(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._runtime: NetworkRuntime | None = None
@@ -246,9 +251,11 @@ class ResponderDock(QWidget):
         item = self._table.item(rows[0].row(), _COL_ID)
         return int(item.text(), 16) if item is not None else None
 
-    def _frame_id_of_row(self, row: int) -> int:
+    def _frame_id_of_row(self, row: int) -> int | None:
+        """None while the row is still being filled (it has no ID cell yet)."""
         item = self._table.item(row, _COL_ID)
-        assert item is not None
+        if item is None or not item.text():
+            return None
         return int(item.text(), 16)
 
     def _fail(self, message: str) -> None:
@@ -280,6 +287,8 @@ class ResponderDock(QWidget):
         if self._busy or responder is None:
             return
         frame_id = self._frame_id_of_row(item.row())
+        if frame_id is None:
+            return
         try:
             if item.column() == _COL_ON:
                 responder.enable(frame_id, item.checkState() == Qt.CheckState.Checked)

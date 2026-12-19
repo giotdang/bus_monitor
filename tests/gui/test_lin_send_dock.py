@@ -1,14 +1,17 @@
-"""Task 2.6: Responder dock (offscreen)."""
+"""LIN Send dock (was Responder): the frames the app puts on the LIN bus."""
 
+import contextlib
+from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QComboBox
 
 from bm_app.measurement import NetworkRuntime
 from bm_core.bus import ChannelInfo
 from bm_core.types import Fault, Role
-from bm_gui.responder_dock import ResponderDock, parse_hex_bytes, parse_value
+from bm_gui.lin_send_dock import LinSendDock, parse_hex_bytes, parse_value
 
 from .support import sim_measurement
 
@@ -16,14 +19,31 @@ SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
 
 
-def make(role: Role = Role.MASTER) -> tuple[ResponderDock, NetworkRuntime]:
-    runtime = sim_measurement(role).runtime(1)
-    dock = ResponderDock()
+_OPEN: list[tuple[LinSendDock, object]] = []
+
+
+@pytest.fixture(autouse=True)
+def _close_docks() -> Iterator[None]:
+    """Close the docks and release the buses: leftovers upset later offscreen tests."""
+    yield
+    while _OPEN:
+        dock, measurement = _OPEN.pop()
+        dock.set_runtime(None)
+        dock.deleteLater()
+        with contextlib.suppress(Exception):
+            measurement.disconnect()  # type: ignore[attr-defined]
+
+
+def make(role: Role = Role.MASTER) -> tuple[LinSendDock, NetworkRuntime]:
+    measurement = sim_measurement(role)
+    runtime = measurement.runtime(1)
+    dock = LinSendDock()
     dock.set_runtime(runtime)
+    _OPEN.append((dock, measurement))
     return dock, runtime
 
 
-def check_node(dock: ResponderDock, name: str) -> None:
+def check_node(dock: LinSendDock, name: str) -> None:
     for i in range(dock._nodes.count()):
         item = dock._nodes.item(i)
         if item is not None and item.text() == name:
@@ -158,16 +178,30 @@ def test_slave_cannot_simulate_master(qapp: QApplication) -> None:
     assert not runtime.responder.simulated_nodes
 
 
-def test_responder_dock_follows_selected_network(qapp: QApplication) -> None:
+def test_lin_send_dock_follows_selected_network(qapp: QApplication) -> None:
     from bm_app.measurement import Measurement
 
     from .support import sim_config, sim_network
 
     m = Measurement(sim_config(sim_network(1), sim_network(2, "virtual-1", role=Role.SLAVE)))
     m.prepare()
-    dock = ResponderDock()
+    dock = LinSendDock()
     dock.set_measurement(m)
     assert dock._runtime is m.runtime(1)
     dock.network_picker.combo.setCurrentIndex(1)
     assert dock._runtime is m.runtime(2)
     assert dock._nodes.count() > 0  # the LDF nodes of LIN2
+
+
+def test_item_changed_on_a_half_built_row_is_ignored(qapp: QApplication) -> None:
+    """A row still being filled has no ID cell yet; that must not raise (it printed a
+    traceback to the console while the table was rebuilt)."""
+    from PySide6.QtWidgets import QTableWidgetItem
+
+    dock, _runtime = make()
+    dock._table.setRowCount(1)
+    item = QTableWidgetItem("")
+    dock._table.setItem(0, 0, item)  # no ID cell on this row
+    dock._busy = False
+    dock._on_table_item_changed(item)  # must not raise
+    assert dock._frame_id_of_row(0) is None

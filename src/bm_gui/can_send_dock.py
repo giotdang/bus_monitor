@@ -27,8 +27,8 @@ from bm_app.measurement import Measurement, MeasurementState, NetworkRuntime, Ne
 from bm_core.config import CanSendRow
 from bm_core.network import BusKind, CanParams
 from bm_core.types import CAN_FD_LENGTHS, MAX_CAN_DATA_LENGTH
+from bm_gui.lin_send_dock import parse_value
 from bm_gui.network_picker import NetworkPicker
-from bm_gui.responder_dock import parse_value
 
 REFRESH_MS = 200
 _COLUMNS = ("", "On", "Name", "ID", "Ext", "FD", "BRS", "Len", "Data", "Cycle (ms)")
