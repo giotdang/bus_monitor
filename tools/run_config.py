@@ -106,7 +106,8 @@ def _run(config: MeasurementConfig, seconds: float, schedule: str | None) -> int
             print(exc)
             return 2
         started = measurement.start()
-        _print_report("Start", measurement, started.failed, started.warnings)
+        new_failures = {k: v for k, v in started.failed.items() if k not in report.failed}
+        _print_report("Start", measurement, new_failures, started.warnings)
         _start_traffic(measurement, config, schedule, cyclic_rows)
         counts = {nid: _Counts() for nid in measurement.networks}
         deadline = time.monotonic() + seconds

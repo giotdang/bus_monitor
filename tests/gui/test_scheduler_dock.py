@@ -5,20 +5,19 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from bm_app.connection import ConnectionRequest, open_measurement
 from bm_app.measurement import NetworkRuntime
 from bm_core.bus import ChannelInfo
-from bm_core.types import LinVersion, Role
+from bm_core.types import Role
 from bm_gui.scheduler_dock import SchedulerDock
+
+from .support import sim_measurement
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
 
 
 def make(role: Role) -> tuple[SchedulerDock, NetworkRuntime]:
-    session = open_measurement(
-        ConnectionRequest(SIM, role, 19200, LinVersion.V2_2, SAMPLE)
-    ).runtime(1)
+    session = sim_measurement(role).runtime(1)
     dock = SchedulerDock()
     dock.set_runtime(session)
     return dock, session
@@ -84,3 +83,29 @@ def test_not_connected_message(qapp: QApplication) -> None:
     dock = SchedulerDock()
     assert dock.selected_table() is None
     assert "Not connected" in dock._hint.text()
+
+
+def test_scheduler_dock_lists_only_lin_networks_and_switches_runtime(qapp: QApplication) -> None:
+    from bm_app.measurement import Measurement
+    from bm_core.network import BusKind, CanParams, ChannelRef, NetworkDef
+
+    from .support import sim_config, sim_network
+
+    can = NetworkDef(3, "Body_CAN", BusKind.CAN, ChannelRef("simulated", "vcan-0"), CanParams())
+    m = Measurement(sim_config(sim_network(1), can, sim_network(2, "virtual-1", name="Seat")))
+    m.prepare()
+    dock = SchedulerDock()
+    dock.set_measurement(m)
+    picker = dock.network_picker.combo
+    assert [picker.itemText(i) for i in range(picker.count())] == ["LIN1", "Seat"]
+    assert dock._runtime is m.runtime(1)
+    picker.setCurrentIndex(1)
+    assert dock._runtime is m.runtime(2)
+    dock.set_measurement(m)  # prepared again: the choice stays
+    assert dock._runtime is m.runtime(2)
+    only_can = Measurement(sim_config(can))
+    only_can.prepare()
+    dock.set_measurement(only_can)
+    assert dock._runtime is None
+    assert not picker.isEnabled()
+    assert "No LIN network" in dock.network_picker.hint.text()

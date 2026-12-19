@@ -277,7 +277,7 @@ def test_connect_continues_after_failing_network(demo_model: LdfModel) -> None:
     report = m.connect()
     assert set(report.failed) == {2}
     assert "in use" in report.failed[2]
-    assert m.state is MeasurementState.CONNECTED
+    assert m.state is MeasurementState.STOPPED
     assert m.runtime(1).state is NetworkState.CONNECTED
     assert m.runtime(3).state is NetworkState.CONNECTED
     assert 2 not in m.networks
@@ -310,18 +310,20 @@ def test_disabled_network_is_skipped(demo_model: LdfModel) -> None:
     m.disconnect()
 
 
-def test_start_stop_keeps_channels_disconnect_releases(demo_model: LdfModel) -> None:
+def test_connect_claims_stop_releases_disconnect_forgets(demo_model: LdfModel) -> None:
     m, factory = measurement(demo_model, lin_net(1), lin_net(2))
     m.connect()
+    assert all(bus.state is BusState.OPEN for bus in factory.buses.values())
     m.start()
     assert m.state is MeasurementState.RUNNING
     assert all(r.state is NetworkState.RUNNING for r in m.networks.values())
     m.stop()
-    assert m.state is MeasurementState.CONNECTED
-    assert all(bus.state is BusState.OPEN for bus in factory.buses.values())
-    m.start()  # Start again without Connect
+    assert m.state is MeasurementState.STOPPED
+    assert all(bus.state is BusState.CLOSED for bus in factory.buses.values())
+    m.start()  # Start again claims the channels again
     m.disconnect()
     assert all(bus.state is BusState.CLOSED for bus in factory.buses.values())
+    assert m.networks == {}
 
 
 def test_disconnect_closes_even_if_stop_fails(demo_model: LdfModel) -> None:
@@ -441,7 +443,7 @@ def test_connect_reports_bad_lin_state_without_raising(demo_model: LdfModel) -> 
     report = m.connect()  # a stale setup must not leave claimed channels behind a raise
     assert report.failed == {}
     assert "Ghost" in report.warnings[1]
-    assert m.state is MeasurementState.CONNECTED
+    assert m.state is MeasurementState.STOPPED
     assert m.runtime(1).state is NetworkState.CONNECTED
     assert m.runtime(2).state is NetworkState.CONNECTED
     m.disconnect()
@@ -540,6 +542,130 @@ def test_reload_keeps_the_old_copy_of_a_file_that_now_fails(
     m.disconnect()
 
 
+# ====================================================================== CANoe-style (phase 4)
+
+
+class RecordingFactory(Factory):
+    """Simulated buses that record ``open``; ``fail_open`` ids refuse to open."""
+
+    def __init__(
+        self,
+        model: LdfModel,
+        *,
+        fail_open: set[int] | None = None,
+        virtual_nodes: list[str] | None = None,
+    ) -> None:
+        super().__init__(model)
+        self.fail_open = fail_open or set()
+        self.virtual_nodes = virtual_nodes
+        self.opens: list[int] = []
+
+    def __call__(self, net: NetworkDef, ldf: LdfModel | None) -> Bus:  # type: ignore[type-arg]
+        bus = SimulatedBus(ldf or self.model, virtual_nodes=self.virtual_nodes)
+        real_open = bus._do_open
+
+        def recording_open(config: LinConfig) -> None:
+            self.opens.append(net.id)
+            if net.id in self.fail_open:
+                raise BusError(f"{net.name} is in use by another application")
+            real_open(config)
+
+        bus._do_open = recording_open  # type: ignore[method-assign]
+        self.buses[net.id] = bus  # type: ignore[assignment]
+        return bus
+
+
+def canoe(model: LdfModel, *nets: NetworkDef, **kw: object) -> tuple[Measurement, RecordingFactory]:
+    factory = RecordingFactory(model, **kw)  # type: ignore[arg-type]
+    return Measurement(MeasurementConfig(networks=nets), bus_factory=factory), factory
+
+
+def test_prepare_opens_no_channel(demo_model: LdfModel) -> None:
+    m, factory = canoe(demo_model, lin_net(1), lin_net(2))
+    report = m.prepare()
+    assert report.failed == {}
+    assert set(m.networks) == {1, 2}
+    assert factory.opens == []
+    assert all(bus.state is BusState.CLOSED for bus in factory.buses.values())
+    assert m.state is MeasurementState.STOPPED
+    assert m.runtime(1).state is NetworkState.DISCONNECTED
+
+
+def test_stop_releases_every_channel_and_keeps_runtimes(demo_model: LdfModel) -> None:
+    m, factory = canoe(demo_model, lin_net(1), lin_net(2))
+    m.prepare()
+    m.runtime(1).responder.set_raw(0x30, b"\x01\x02\x03")  # type: ignore[union-attr]
+    m.start()
+    assert m.state is MeasurementState.RUNNING
+    assert all(bus.state is BusState.RUNNING for bus in factory.buses.values())
+    m.stop()
+    assert m.state is MeasurementState.STOPPED
+    assert all(bus.state is BusState.CLOSED for bus in factory.buses.values())
+    assert set(m.networks) == {1, 2}
+    state = m.runtime(1).responder.state(0x30)  # type: ignore[union-attr]
+    assert state is not None
+    assert state.data == b"\x01\x02\x03"
+    assert m.runtime(1).state is NetworkState.DISCONNECTED
+
+
+def test_start_reports_network_that_cannot_open_and_runs_others(demo_model: LdfModel) -> None:
+    m, factory = canoe(demo_model, lin_net(1), lin_net(2), fail_open={2})
+    m.prepare()
+    report = m.start()
+    assert set(report.failed) == {2}
+    assert "in use" in report.failed[2]
+    assert m.state is MeasurementState.RUNNING
+    assert m.runtime(1).state is NetworkState.RUNNING
+    assert m.runtime(2).state is NetworkState.ERROR
+    m.stop()
+    factory.fail_open.clear()
+    report = m.start()  # the next Start tries the failed network again
+    assert report.failed == {}
+    assert m.runtime(2).state is NetworkState.RUNNING
+    m.stop()
+
+
+def test_stop_closes_bus_even_if_deactivate_fails(demo_model: LdfModel) -> None:
+    m, factory = canoe(demo_model, lin_net(1), lin_net(2))
+    m.start()  # Start prepares on its own
+
+    def broken() -> None:
+        raise BusError("cannot deactivate the channel")
+
+    factory.buses[1]._do_stop = broken  # type: ignore[method-assign]
+    with pytest.raises(BusError, match="deactivate"):
+        m.stop()
+    assert all(bus.state is BusState.CLOSED for bus in factory.buses.values())
+    assert m.state is MeasurementState.STOPPED
+
+
+def test_responder_rows_edited_while_stopped_apply_at_next_start(demo_model: LdfModel) -> None:
+    m, factory = canoe(demo_model, lin_net(1, Role.SLAVE), virtual_nodes=["SeatCtrl"])
+    m.start()
+    m.stop()
+    m.runtime(1).responder.set_raw(0x30, b"\x0a\x0b\x0c")  # type: ignore[union-attr]
+    m.start()
+    factory.buses[1].inject_header(0x30)  # type: ignore[attr-defined]
+    events = [e for e in collect(m, 1) if isinstance(e, LinEvent)]
+    assert events
+    assert events[0].data == b"\x0a\x0b\x0c"
+    assert events[0].direction is Direction.TX
+    m.stop()
+
+
+def test_restart_after_stop_reopens_channels(demo_model: LdfModel) -> None:
+    m, factory = canoe(demo_model, lin_net(1), lin_net(2))
+    for _ in range(3):
+        m.start()
+        bus = factory.buses[1]
+        assert isinstance(bus, LinBus)
+        bus.send_header(0x20)
+        assert collect(m, 1)
+        m.stop()
+    assert factory.opens == [1, 2] * 3
+    assert all(bus.state is BusState.CLOSED for bus in factory.buses.values())
+
+
 # ====================================================================== CAN (phase 3)
 
 
@@ -580,7 +706,7 @@ def test_can_and_lin_networks_run_together() -> None:
     assert times == sorted(times)
 
 
-def test_stop_halts_cyclic_frames_and_keeps_port() -> None:
+def test_stop_halts_cyclic_frames_and_releases_port() -> None:
     m = Measurement(MeasurementConfig(networks=(can_net(1, _unique_vcan()),)))
     m.connect()
     m.start()
@@ -592,7 +718,7 @@ def test_stop_halts_cyclic_frames_and_keeps_port() -> None:
     m.drain()
     time.sleep(0.05)
     assert m.drain() == []
-    assert runtime.bus.state is BusState.OPEN
+    assert runtime.bus.state is BusState.CLOSED
     m.start()
     time.sleep(0.05)
     assert [e for e in m.drain() if isinstance(e, CanEvent)] == []

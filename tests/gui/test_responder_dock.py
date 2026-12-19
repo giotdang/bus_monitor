@@ -5,20 +5,19 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QComboBox
 
-from bm_app.connection import ConnectionRequest, open_measurement
 from bm_app.measurement import NetworkRuntime
 from bm_core.bus import ChannelInfo
-from bm_core.types import Fault, LinVersion, Role
+from bm_core.types import Fault, Role
 from bm_gui.responder_dock import ResponderDock, parse_hex_bytes, parse_value
+
+from .support import sim_measurement
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "demo_lin22.ldf"
 SIM = ChannelInfo("simulated", "virtual-0", "Virtual bus")
 
 
 def make(role: Role = Role.MASTER) -> tuple[ResponderDock, NetworkRuntime]:
-    runtime = open_measurement(
-        ConnectionRequest(SIM, role, 19200, LinVersion.V2_2, SAMPLE)
-    ).runtime(1)
+    runtime = sim_measurement(role).runtime(1)
     dock = ResponderDock()
     dock.set_runtime(runtime)
     return dock, runtime
@@ -157,3 +156,18 @@ def test_slave_cannot_simulate_master(qapp: QApplication) -> None:
     check_node(dock, runtime.ldf.master.name)
     assert "master" in dock._hint.text().lower()
     assert not runtime.responder.simulated_nodes
+
+
+def test_responder_dock_follows_selected_network(qapp: QApplication) -> None:
+    from bm_app.measurement import Measurement
+
+    from .support import sim_config, sim_network
+
+    m = Measurement(sim_config(sim_network(1), sim_network(2, "virtual-1", role=Role.SLAVE)))
+    m.prepare()
+    dock = ResponderDock()
+    dock.set_measurement(m)
+    assert dock._runtime is m.runtime(1)
+    dock.network_picker.combo.setCurrentIndex(1)
+    assert dock._runtime is m.runtime(2)
+    assert dock._nodes.count() > 0  # the LDF nodes of LIN2

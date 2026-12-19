@@ -53,7 +53,7 @@ class ChannelInfo:
 
     backend: str  # registry name, e.g. "vector", "simulated"
     channel_id: str  # backend-specific, stable enough to store in a project file
-    device: str  # human readable, shown in the Connect dialog (English)
+    device: str  # human readable, shown in Network setup (English)
     roles: tuple[Role, ...] = (Role.MASTER, Role.SLAVE)
     in_use: bool = False  # claimed by another application; cannot be connected
     #: the driver reports the channel active on the bus. Only a hint: the channel may be

@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 
-from bm_app.connection import ConnectionRequest, settings_from_request
 from bm_app.settings import (
     ConnectSettings,
     load_connect_settings,
@@ -11,7 +10,6 @@ from bm_app.settings import (
     save_connect_settings,
     settings_path,
 )
-from bm_core.bus import ChannelInfo
 from bm_core.network import BusKind, ChannelRef, LinParams, NetworkDef
 from bm_core.types import LinVersion, Role
 
@@ -22,18 +20,11 @@ def test_defaults_without_a_file() -> None:
 
 
 def test_round_trip(tmp_path: Path) -> None:
-    request = ConnectionRequest(
-        ChannelInfo("vector", "3", "VN1611 Ch3"),
-        Role.SLAVE,
-        9600,
-        LinVersion.V2_0,
-        tmp_path / "car.ldf",
-    )
-    assert save_connect_settings(settings_from_request(request))
-    loaded = load_connect_settings()
-    assert loaded == ConnectSettings(
+    settings = ConnectSettings(
         "vector", "3", Role.SLAVE, 9600, LinVersion.V2_0, str(tmp_path / "car.ldf")
     )
+    assert save_connect_settings(settings)
+    assert load_connect_settings() == settings
 
 
 def test_other_sections_of_the_file_are_kept() -> None:

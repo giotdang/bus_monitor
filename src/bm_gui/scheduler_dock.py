@@ -18,10 +18,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from bm_app.measurement import NetworkRuntime, NetworkState
+from bm_app.measurement import Measurement, NetworkRuntime, NetworkState
 from bm_core.ldf.model import ScheduleDef
+from bm_core.network import BusKind
 from bm_core.scheduler import Scheduler, periodic_table
 from bm_core.types import Role
+from bm_gui.network_picker import NetworkPicker
 
 REFRESH_MS = 200
 JITTER_TARGET_US = 1000.0
@@ -78,6 +80,12 @@ class SchedulerDock(QWidget):
         extra.addStretch(1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
+        self.network_picker = NetworkPicker(
+            frozenset({BusKind.LIN}),
+            "No LIN network in the configuration: add one in Network setup.",
+        )
+        self.network_picker.runtime_selected.connect(self.set_runtime)
+        layout.addWidget(self.network_picker)
         layout.addLayout(top)
         layout.addWidget(self._slots, 1)
         layout.addLayout(extra)
@@ -97,6 +105,10 @@ class SchedulerDock(QWidget):
         self.refresh()
 
     # ------------------------------------------------------------ runtime
+
+    def set_measurement(self, measurement: Measurement | None) -> None:
+        """List the networks of ``measurement`` and show the one picked (the first by default)."""
+        self.network_picker.set_measurement(measurement)
 
     def set_runtime(self, runtime: NetworkRuntime | None) -> None:
         """Show the schedule of a LIN network; anything else clears the dock."""
